@@ -11429,12 +11429,6 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         return volume * float(m_config.flush_multiplier.get_at(new_extruder_id));
     };
 
-    // With a filament toolhead map, the toolhead last printed another of its filaments, so the
-    // filament switcher unloads that one and loads this one.
-    const Extruder *filament_last_in_toolhead = m_writer.filament(new_extruder_id);
-    const bool      toolhead_loads_filament   = filament_last_in_toolhead != nullptr && filament_last_in_toolhead->id() != new_filament_id &&
-                                                !active_filament_toolhead_map(m_config).empty();
-
     //BBS: add handling for filament change in start gcode
     int old_filament_id = -1;
     int old_extruder_id = -1;
@@ -11668,10 +11662,6 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     //BBS: don't add T[next extruder] if there is no T cmd on filament change
      //We inform the writer about what is happening, but we may not use the resulting gcode.
     std::string toolchange_command = m_writer.toolchange(new_filament_id, next_nozzle_id);
-    // A filament the switcher has just loaded and purged is at the nozzle, whatever retraction it
-    // was left with when the toolhead last printed it.
-    if (toolhead_loads_filament)
-        m_writer.filament()->set_retracted(0., 0.);
     if (Extruder *fil = m_writer.filament())
         fil->set_config_index((int)get_filament_config_index((int)fil->id()));
     // See imex_suppresses_bare_toolchange() — only suppress the print-start initial

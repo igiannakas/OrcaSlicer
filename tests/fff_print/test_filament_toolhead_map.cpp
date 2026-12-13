@@ -276,28 +276,6 @@ TEST_CASE("Ooze prevention leaves a toolhead hot while it changes filament", "[f
     }
 }
 
-TEST_CASE("A filament loaded into its toolhead is not deretracted", "[filament_toolhead_map]")
-{
-    DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
-    config.set_deserialize_strict({ { "use_relative_e_distances", "1" },
-                                    { "retract_length_toolchange", "10,10,10,10" },
-                                    { "retract_restart_extra_toolchange", "0,0,0,0" },
-                                    { "retraction_length", "0.8,0.8,0.8,0.8" } });
-    Print print;
-    Model model;
-    // 2 -> 1 loads filament 1 into toolhead 1 again: it comes back purged, not retracted.
-    // 3 -> 1 picks up toolhead 1 still holding filament 1, retracted when it was put down.
-    const std::string gcode = slice_with_filament_changes(print, model, config, 1, { 2, 1, 3, 1 });
-
-    static const std::regex toolchange_deretraction(R"(^G1 E10(\.0+)? F)");
-    int                  deretractions = 0;
-    std::istringstream   stream(gcode);
-    for (std::string line; std::getline(stream, line);)
-        if (std::regex_search(line, toolchange_deretraction))
-            ++deretractions;
-    CHECK(deretractions == 1);
-}
-
 TEST_CASE("Without a filament toolhead map the filaments are not placed by one", "[filament_toolhead_map]")
 {
     Print print;
