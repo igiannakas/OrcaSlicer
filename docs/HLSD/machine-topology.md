@@ -114,7 +114,7 @@ into a capacity are grouping policy and live in `FilamentGroupUtils`:
 
 `Print::flushes_per_toolhead()` says whether a toolhead changes between filaments of its own. It does on a printer
 with several toolheads that takes a filament mapping, such as a toolchanger whose toolheads are fed from several
-lanes. Then:
+lanes, or that lists the toolhead of each lane in `lane_toolhead_map`. Then:
 
 - the filament ordering uses the real flush volumes, whatever the tower type, and orders each toolhead's filaments
   on their own (`reorder_filaments_for_multi_nozzle_extruder`), on the static path;
