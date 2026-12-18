@@ -207,7 +207,7 @@ bool filament_printable_on_extruder(int printable, int extruder_id)
     return (printable >> extruder_id & 1) != 0;
 }
 
-std::vector<int> parse_lane_toolhead_map(const std::string &text, int toolhead_count)
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count)
 {
     std::vector<int> toolheads;
     size_t           entry_begin = 0;
@@ -232,19 +232,6 @@ std::vector<int> parse_lane_toolhead_map(const std::string &text, int toolhead_c
     return toolheads;
 }
 
-std::string lane_toolhead_map_from_extruder_indices(const std::vector<int> &extruder_index_of_slot, int toolhead_count)
-{
-    std::string text;
-    for (const int extruder_index : extruder_index_of_slot) {
-        if (extruder_index < 0 || extruder_index >= toolhead_count)
-            return {};
-        if (!text.empty())
-            text += ',';
-        text += std::to_string(extruder_index + 1);
-    }
-    return text;
-}
-
 std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices)
 {
     std::map<int, std::vector<size_t>> filaments_of_toolhead;
@@ -256,20 +243,20 @@ std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vecto
     return filaments_of_toolhead;
 }
 
-std::vector<int> active_lane_toolhead_map(const ConfigBase &config)
+std::vector<int> configured_lane_feeds(const ConfigBase &config)
 {
-    const auto *map_text        = dynamic_cast<const ConfigOptionString*>(config.option("lane_toolhead_map"));
+    const auto *map_text        = dynamic_cast<const ConfigOptionString*>(config.option("lane_feeds"));
     const auto *nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(config.option("nozzle_diameter"));
     const auto *single_extruder = dynamic_cast<const ConfigOptionBool*>(config.option("single_extruder_multi_material"));
     if (map_text == nullptr || nozzle_diameter == nullptr || nozzle_diameter->values.size() < 2 ||
         (single_extruder != nullptr && single_extruder->value))
         return {};
-    return parse_lane_toolhead_map(map_text->value, int(nozzle_diameter->values.size()));
+    return parse_lane_feeds(map_text->value, int(nozzle_diameter->values.size()));
 }
 
-bool apply_lane_toolhead_map(DynamicPrintConfig &config)
+bool apply_lane_feeds(DynamicPrintConfig &config)
 {
-    const std::vector<int> toolheads = active_lane_toolhead_map(config);
+    const std::vector<int> toolheads = configured_lane_feeds(config);
     if (toolheads.empty())
         return false;
 
@@ -7594,13 +7581,13 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
-    def = this->add("lane_toolhead_map", coString);
-    def->label = L("Toolhead for each lane");
+    def = this->add("lane_feeds", coString);
+    def->label = L("Toolhead each lane feeds");
     def->tooltip = L("For a multi-toolhead printer where a filament switcher (MMU, AFC) feeds a toolhead from more than one lane. "
                      "List the toolhead each lane feeds, in tool number order, separated by commas. "
                      "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
                      "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
-                     "Filament 1 prints from lane 1, filament 2 from lane 2 and so on. "
+                     "Filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
                      "Flushing volumes are then used when a toolhead changes filament. "
                      "Leave empty when every toolhead has one lane.");
     def->mode = comAdvanced;

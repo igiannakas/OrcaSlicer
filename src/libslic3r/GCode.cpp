@@ -11435,12 +11435,12 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int old_filament_temp, old_filament_e_feedrate;
 
     float filament_area = float((M_PI / 4.f) * pow(m_config.filament_diameter.get_at(new_filament_id), 2));
-    // Flush volume for a toolhead whose filament from before the print is unknown.
+    // Flush volume for a toolhead whose filament from before the print is unknown, from the filaments filament_map
+    // puts on it.
     auto flush_volume_from_unknown_filament = [&]() -> float {
-        const std::vector<int> lane_toolheads = active_lane_toolhead_map(m_config);
-        if (lane_toolheads.empty())
+        if (m_print == nullptr || !m_print->flushes_per_toolhead())
             return 0.f;
-        return float(lane_flush_volume_from_unknown_filament(lane_flush_settings(m_config), lane_toolheads, new_extruder_id, new_filament_id));
+        return float(lane_flush_volume_from_unknown_filament(lane_flush_settings(m_config), m_config.filament_map.values, new_extruder_id, new_filament_id));
     };
 
     //BBS: add handling for filament change in start gcode

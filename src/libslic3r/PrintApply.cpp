@@ -1438,8 +1438,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             if (auto* map_opt = new_full_config.option<ConfigOptionInts>(key); map_opt && map_opt->values.size() > diameter_opt->values.size())
                 map_opt->values.resize(diameter_opt->values.size());
 
-    // A printer that lists the toolhead of each lane prints with that map.
-    apply_lane_toolhead_map(new_full_config);
+    // A printer whose lanes each feed a fixed toolhead prints with that wiring as its plan.
+    apply_lane_feeds(new_full_config);
 
     // A value outside [1, nozzle count] means nozzle 1. Normalize it here so the slicing engine
     // (Extruder::extruder_id(), the machine envelope, the variant expansion and the snapshot below)
@@ -1790,6 +1790,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         describe_topology(m_config, switcher != nullptr && switcher->value, m_reported_capabilities ? &*m_reported_capabilities : nullptr));
     if (!(*topology == *this->topology()))
         std::atomic_store(&m_topology, std::shared_ptr<const MachineTopology>(std::move(topology)));
+
+    m_lane_feeds_configured = !configured_lane_feeds(m_config).empty();
 
     // Whether filament_map assigns the tools decides which nozzle prints a filament, so an object that has started
     // slicing is sliced again when that answer changes.

@@ -1403,15 +1403,16 @@ public:
     bool reports_capabilities() const { return m_reports_capabilities.load(); }
     // Whether the printer reports that it takes a filament_mapping when a print starts.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
+    // Whether the printer prints each filament on the tool filament_map gives it: it takes a filament_mapping, or
+    // lane_feeds wires the lane of each filament to a tool and apply() pins filament_map to that wiring.
+    bool follows_filament_map() const { return takes_filament_mapping() || m_lane_feeds_configured.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
-    bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), takes_filament_mapping()); }
+    bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), follows_filament_map()); }
     // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
-    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping or lists
-    // the toolhead of each lane (lane_toolhead_map).
+    // while the tower only primes. It does on a printer with several toolheads that follows filament_map.
     bool flushes_per_toolhead() const
     {
-        return (takes_filament_mapping() || !active_lane_toolhead_map(m_config).empty()) && !m_config.single_extruder_multi_material.value &&
-               topology()->tools.size() > 1;
+        return follows_filament_map() && !m_config.single_extruder_multi_material.value && topology()->tools.size() > 1;
     }
     // The diameter and flow type of the nozzle that prints a filament (1-based), with its diameter from
     // nozzle_diameter_for_filament(), which the line widths use.
@@ -1618,6 +1619,8 @@ private:
     std::optional<ReportedCapabilities>        m_reported_capabilities;
     std::atomic<bool>                          m_reports_capabilities { false };
     std::atomic<bool>                          m_takes_filament_mapping { false };
+    // Whether m_config has a configured lane_feeds, set by apply().
+    std::atomic<bool>                          m_lane_feeds_configured { false };
     // What filament_map_assigns_tools() gave when process() last ran, which the objects are sliced with.
     std::atomic<bool>                          m_map_assigns_tools_sliced { false };
     // Payload handed to set_reported_capabilities(), installed by Print::apply().
