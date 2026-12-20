@@ -282,6 +282,8 @@ int imex_primary_tool_for_mode(const std::string& active_tools_for_mode);
 // sanity cap; the bound against the *project's* filament count lives in
 // resolve_filament_for_head, which is where that count is actually known.
 std::map<int,int> parse_imex_head_filament_map(const std::string& s);
+// The "phys:slot,phys:slot" text parse_imex_head_filament_map() reads.
+std::string format_imex_head_filament_map(const std::map<int,int>& filament_of_head);
 
 // Resolves which 0-based logical filament to use for a physical head.
 // 1. If the plate map overrides `physical` with a slot that indexes an existing filament,

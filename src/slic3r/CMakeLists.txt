@@ -787,6 +787,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/WebView.cpp
     GUI/Widgets/WebView.hpp
     GUI/WipeTowerDialog.cpp
+    GUI/LaneLayoutDialog.cpp
+    GUI/LaneLayoutDialog.hpp
     GUI/SmallAreaInfillFlowCompensationDialog.cpp
     GUI/CurveEditorPanel.cpp
     GUI/CurveEditorPanelPaint.cpp

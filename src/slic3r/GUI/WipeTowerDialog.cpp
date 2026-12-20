@@ -249,7 +249,7 @@ bool is_flush_config_modified()
     // the dialog shows no other pair.
     const std::vector<int> toolheads = configured_lane_feeds(wxGetApp().preset_bundle->full_config());
     const auto never_flushed = [&toolheads](size_t from, size_t to) {
-        return !toolheads.empty() && (from >= toolheads.size() || to >= toolheads.size() || toolheads[from] != toolheads[to]);
+        return !toolheads.empty() && !filaments_share_a_toolhead(toolheads, from, to);
     };
 
     bool has_modify = false;
@@ -694,8 +694,12 @@ int WipingDialog::CalcFlushingVolume(const wxColour& from, const wxColour& to, i
 
 WipingDialog::VolumeMatrix WipingDialog::CalcFlushingVolumes(int extruder_id)
 {
+    return CalcFlushingVolumes(extruder_id, wxGetApp().preset_bundle->full_config());
+}
+
+WipingDialog::VolumeMatrix WipingDialog::CalcFlushingVolumes(int extruder_id, const DynamicPrintConfig& full_config)
+{
     auto& preset_bundle = wxGetApp().preset_bundle;
-    auto full_config = preset_bundle->full_config();
     auto& ams_multi_color_filament = preset_bundle->ams_multi_color_filment;
     // Mixed-colour slots are virtual and never flushed: compute a p x p matrix over the physical
     // slots only, laid out like the table; row/column k belongs to config slot physical_indices[k].

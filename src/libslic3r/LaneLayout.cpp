@@ -324,4 +324,21 @@ std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print)
                             lane_toolheads, lane_flush_settings(config));
 }
 
+std::optional<std::vector<int>> advised_slot_order(const LaneLayoutAdvice &advice, const std::vector<unsigned char> &filament_is_mixed)
+{
+    if (!advice.moves_filaments())
+        return std::nullopt;
+    const size_t      slot_count = advice.lane_of_filament.size();
+    const auto        is_mixed   = [&filament_is_mixed](size_t slot) { return slot < filament_is_mixed.size() && filament_is_mixed[slot]; };
+    std::vector<bool> slot_taken(slot_count, false);
+    for (size_t slot = 0; slot < slot_count; ++slot) {
+        const int lane = advice.lane_of_filament[slot];
+        if (lane < 0 || size_t(lane) >= slot_count || slot_taken[size_t(lane)] ||
+            (size_t(lane) != slot && (is_mixed(slot) || is_mixed(size_t(lane)))))
+            return std::nullopt;
+        slot_taken[size_t(lane)] = true;
+    }
+    return advice.lane_of_filament;
+}
+
 } // namespace Slic3r

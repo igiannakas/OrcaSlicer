@@ -747,6 +747,9 @@ public:
     void set_filament_count(int filament_count);
     void on_filament_added();
     void on_filament_deleted(int filament_count, int filament_id);
+    // Moves the plate's per-slot values with their filaments, as PresetBundle::apply_filament_slot_order() does for
+    // the project, and invalidates the slice.
+    void apply_filament_slot_order(const std::vector<int>& new_slot_of);
 
     friend class cereal::access;
     friend class UndoRedo::StackImpl;
@@ -1191,6 +1194,8 @@ public:
     void set_filament_count(int filament_count);
     void on_filament_deleted(int filament_count, int filament_id);
     void on_filament_added(int filament_count);
+    // Calls PartPlate::apply_filament_slot_order() on every plate, including the unprintable one.
+    void apply_filament_slot_order(const std::vector<int>& new_slot_of);
 
     std::map<int, bool> m_allow_bed_type_in_double_nozzle;
     BedTextureInfo bed_texture_info[btCount];

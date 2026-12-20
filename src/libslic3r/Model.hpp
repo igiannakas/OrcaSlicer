@@ -2030,6 +2030,11 @@ void remap_model_filament_configs(Model &model, const std::map<int, int> &slots,
 // entries are applied simultaneously (no chained lookups), untouched slots keep everything.
 void remap_model_filament_slots(Model &model, const std::map<int, int> &slot_relocations);
 
+// Move every reference of the model to the filament of slot i to slot new_slot_of[i] (zero-based, a
+// permutation; slots below 32 for paint): remap_model_filament_slots(), the other slot options of the
+// model's configs (remap_filament_slot_references) and the tool and colour changes of every plate.
+void apply_filament_slot_order(Model &model, const std::vector<int> &new_slot_of);
+
 #ifndef NDEBUG
 // Verify whether the IDs of Model / ModelObject / ModelVolume / ModelInstance / ModelMaterial are valid and unique.
 void check_model_ids_validity(const Model &model);

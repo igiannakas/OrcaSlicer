@@ -17,6 +17,7 @@
 namespace Slic3r {
 
 class PresetCollection;
+struct LaneLayoutAdvice;
 
 // Presets: the one a printer or process tab edits, the one a filament slot holds, and preset files
 // imported.
@@ -151,6 +152,20 @@ struct DeletedFilament
 //          mixed filament that mixes the slot answered no ahead (mixed_uses_slot, break_mix false) or at its question
 //          (merge_cancelled), and a delete the sidebar did not make (not_deleted).
 Outcome<DeletedFilament> delete_filament_slot(const DeleteFilamentArgs& args);
+
+// Why the filament order cannot be applied, or none. new_slot_of[i] is the new 0-based slot of the filament in slot i;
+// busy: a slice, export or upload is running.
+std::optional<Refusal> filament_order_refusal(const std::vector<unsigned char>& is_mixed, const std::vector<int>& new_slot_of,
+                                              bool busy);
+
+// Moves the filament in slot i to slot new_slot_of[i] with everything that refers to it, and clears the undo history.
+// The caller slices again.
+// Refuses: filaments_unavailable, bad_slot_order, mixed_slot_moves, slot_too_high, slicing_in_progress, job_running.
+Outcome<Done> reorder_filament_slots(const std::vector<int>& new_slot_of);
+
+// The order reorder_filament_slots() takes to load the filaments of the project as `advice` says, or none when it cannot
+// (advised_slot_order(), filament_order_refusal()).
+std::optional<std::vector<int>> advised_filament_order(const LaneLayoutAdvice& advice);
 
 // What keeps a mixed filament of `components` (1-based filament slots) in `ratios` (percentages, one per component)
 // from being made in a project whose filaments that mix, its physical ones, have the filament types `types` (slot 1

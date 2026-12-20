@@ -518,14 +518,7 @@ void PartPlate::set_imex_head_filament_map(const std::map<int,int>& m)
     if (m.empty()) {
         m_config.erase("imex_head_filament_map");
     } else {
-        std::ostringstream os;
-        bool first = true;
-        for (const auto& [phys, slot] : m) {
-            if (!first) os << ',';
-            os << phys << ':' << slot;
-            first = false;
-        }
-        m_config.set_key_value("imex_head_filament_map", new ConfigOptionString(os.str()));
+        m_config.set_key_value("imex_head_filament_map", new ConfigOptionString(format_imex_head_filament_map(m)));
     }
     update_slice_result_valid_state(false);
     // No ghost rebuild: routing only affects color, which update_imex_ghost_colors
@@ -5978,6 +5971,15 @@ void PartPlate::on_filament_deleted(int filament_count, int filament_id)
     update_first_layer_print_sequence_when_delete_filament(filament_id);
 }
 
+void PartPlate::apply_filament_slot_order(const std::vector<int>& new_slot_of)
+{
+    PresetBundle::permute_filament_slot_arrays(m_config, new_slot_of);
+    if (auto *filament_map = m_config.option<ConfigOptionInts>("filament_map"))
+        wxGetApp().preset_bundle->pin_filament_map_to_lanes(filament_map->values);
+    remap_filament_slot_options(m_config, filament_slot_relocations(new_slot_of));
+    update_slice_result_valid_state(false);
+}
+
 
 /* PartPlate List related functions*/
 PartPlateList::PartPlateList(int width, int depth, double height, Plater* platerObj, Model* modelObj, PrinterTechnology tech)
@@ -9315,6 +9317,13 @@ void PartPlateList::on_filament_deleted(int filament_count, int filament_id)
         m_plate_list[i]->on_filament_deleted(filament_count, filament_id);
     }
     BOOST_LOG_TRIVIAL(info) << boost::format("%1%: filament_count=%2%, filament_id=%3%")% __FUNCTION__ %filament_count %filament_id;
+}
+
+void PartPlateList::apply_filament_slot_order(const std::vector<int>& new_slot_of)
+{
+    for (PartPlate* plate : m_plate_list)
+        plate->apply_filament_slot_order(new_slot_of);
+    unprintable_plate.apply_filament_slot_order(new_slot_of);
 }
 
 }//end namespace GUI

@@ -4,6 +4,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Technologies.hpp"
 #include <array>
+#include <functional>
 #include <string>
 #include "libslic3r/PrintConfig.hpp"
 #include <vector>
@@ -18,6 +19,9 @@ public:
     void update_from_presets();
     void reset_after_save();
     void reset_initial_presets();
+    // Runs derive on the project config and, if it changed anything, on the saved copy too, so that values derived
+    // from other settings do not mark the project modified. Returns whether the project config changed.
+    bool derive_project_config(const std::function<bool(DynamicPrintConfig &)> &derive);
 
     void set_plater_dirty(bool is_dirty);
     bool is_dirty() const { return m_plater_dirty || m_project_config_dirty || m_presets_dirty; }

@@ -455,6 +455,17 @@ std::map<int,int> parse_imex_head_filament_map(const std::string& s)
     return result;
 }
 
+std::string format_imex_head_filament_map(const std::map<int,int>& filament_of_head)
+{
+    std::string text;
+    for (const auto& [phys, slot] : filament_of_head) {
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(phys) + ':' + std::to_string(slot);
+    }
+    return text;
+}
+
 int imex_primary_logical_from_objects(const std::vector<int>&  used_slots_1b,
                                       const ConfigOptionInts&  pem,
                                       int                       primary_physical)

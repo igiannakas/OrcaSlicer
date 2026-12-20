@@ -40,6 +40,7 @@ add_executable(${_TEST_NAME}_tests
     test_mcp_config.cpp
     test_mcp_core.cpp
     test_operations.cpp
+    test_lane_layout_dialog.cpp
     test_mcp_protocol.cpp
     test_mcp_recording.cpp
     test_mcp_scene.cpp

@@ -260,6 +260,7 @@
 #include "NotificationManager.hpp"
 #include "PresetComboBoxes.hpp"
 #include "MsgDialog.hpp"
+#include "LaneLayoutDialog.hpp"
 #include "Widgets/MultiNozzleSync.hpp"           // NozzleOption, tryPopUpMultiNozzleDialog, setExtruderNozzleCount
 #include "DeviceCore/DevNozzleSystem.h"          // DevNozzle, GetExtNozzles / GetRackNozzles
 #include "ProjectDirtyStateManager.hpp"
@@ -6116,38 +6117,14 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
         auto& presets = wxGetApp().preset_bundle->filament_presets;
         std::rotate(presets.begin() + insert_pos, presets.begin() + total, presets.end());
 
-        auto& project_config = wxGetApp().preset_bundle->project_config;
         auto& ams_mc = wxGetApp().preset_bundle->ams_multi_color_filment;
 
-        auto rotate_strings = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionStrings>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-        auto rotate_ints = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionInts>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-        auto rotate_bools = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionBools>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-
-        rotate_strings("filament_colour");
-        rotate_strings("filament_multi_colour");
-        rotate_strings("filament_colour_type");
-        rotate_ints("filament_map");
-        rotate_ints("filament_nozzle_map");
-        rotate_ints("filament_volume_map");
-        rotate_bools("filament_is_mixed");
-        rotate_strings("filament_mixed_components");
-        rotate_strings("filament_mixed_sublayer_ratios");
-        rotate_bools("filament_mixed_gradient");
-        rotate_strings("filament_mixed_gradient_range");
-        rotate_strings("filament_mixed_gradient_curve");
-        rotate_bools("filament_mixed_gradient_per_part");
+        // Move the new slot to insert_pos and the mixed slots up by one.
+        std::vector<int> new_slot_of(total + 1);
+        std::iota(new_slot_of.begin(), new_slot_of.begin() + insert_pos, 0);
+        std::iota(new_slot_of.begin() + insert_pos, new_slot_of.begin() + total, int(insert_pos) + 1);
+        new_slot_of[total] = int(insert_pos);
+        PresetBundle::permute_filament_slot_arrays(wxGetApp().preset_bundle->project_config, new_slot_of);
 
         if (ams_mc.size() > total)
             std::rotate(ams_mc.begin() + insert_pos, ams_mc.begin() + total, ams_mc.end());
@@ -6176,6 +6153,37 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
     update_print_tab_after_filament_change(process_changed);
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
     auto_calc_flushing_volumes(insert_pos);
+}
+
+void Sidebar::reorder_filaments(const std::vector<int>& new_slot_of)
+{
+    PresetBundle&            bundle = *wxGetApp().preset_bundle;
+    Plater&                  plater = *p->plater;
+    const std::map<int, int> slots  = filament_slot_relocations(new_slot_of);
+
+    bundle.apply_filament_slot_order(new_slot_of);
+    const bool process_changed = remap_filament_slot_options(bundle.prints.get_edited_preset().config, slots);
+    apply_filament_slot_order(plater.model(), new_slot_of);
+    plater.get_partplate_list().apply_filament_slot_order(new_slot_of);
+
+    // The filament tab keeps editing the same filament, now in its new slot.
+    if (const auto moved = slots.find(p->editing_filament); moved != slots.end())
+        p->editing_filament = moved->second;
+    TabPresetComboBox* tab_combo = wxGetApp().get_tab(Preset::TYPE_FILAMENT)->get_combo_box();
+    if (const auto moved = slots.find(tab_combo->get_filament_idx()); moved != slots.end())
+        tab_combo->set_filament_idx(moved->second);
+    // A moved filament no longer matches the printer slot it was synced from.
+    for (const auto& [from, to] : slots)
+        if (size_t(to) < p->combos_filament.size())
+            p->combos_filament[size_t(to)]->set_sync_badge(false);
+
+    plater.on_filament_count_change(bundle.filament_presets.size());
+    update_print_tab_after_filament_change(process_changed);
+    bundle.export_selections(*wxGetApp().app_config);
+    plater.on_config_change(bundle.full_config());
+    plater.restart_undo_history(_u8L("Reorder Filaments"));
+    plater.update_project_dirty_from_presets();
+    plater.update();
 }
 
 bool Sidebar::is_new_project_in_gcode3mf()
@@ -7299,6 +7307,35 @@ void Sidebar::auto_calc_flushing_volumes(const int filament_idx, const int extru
     p->plater->update();
 }
 
+bool Sidebar::auto_calc_flushing_volumes_between_toolheads(DynamicPrintConfig &project_config)
+{
+    const PresetBundle    &preset_bundle = *wxGetApp().preset_bundle;
+    const std::vector<int> toolheads     = configured_lane_feeds(preset_bundle.printers.get_edited_preset().config);
+    auto                  *matrix        = project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    const size_t           slots         = preset_bundle.filament_presets.size();
+    const size_t           blocks        = size_t(preset_bundle.get_printer_extruder_count());
+    if (toolheads.empty() || matrix == nullptr || matrix->values.size() != blocks * slots * slots)
+        return false;
+
+    const std::vector<size_t> physical    = preset_bundle.physical_filament_config_indices();
+    const DynamicPrintConfig  full_config = preset_bundle.full_config();
+    bool                      changed     = false;
+    for (size_t block = 0; block < blocks; ++block) {
+        const WipingDialog::VolumeMatrix automatic = WipingDialog::CalcFlushingVolumes(int(block), full_config);
+        for (size_t from = 0; from < physical.size(); ++from)
+            for (size_t to = 0; to < physical.size(); ++to) {
+                if (from == to || filaments_share_a_toolhead(toolheads, physical[from], physical[to]))
+                    continue;
+                double &volume = matrix->values[(block * slots + physical[from]) * slots + physical[to]];
+                if (volume != automatic[from][to]) {
+                    volume  = automatic[from][to];
+                    changed = true;
+                }
+            }
+    }
+    return changed;
+}
+
 
 void Sidebar::auto_calc_flushing_volumes_internal(const int modify_id, const int extruder_id)
 {
@@ -7675,6 +7712,7 @@ struct Plater::priv
     }
     void reset_project_dirty_after_save() { m_undo_redo_stack_main.mark_current_as_saved(); dirty_state.reset_after_save(); }
     void reset_project_dirty_initial_presets() { dirty_state.reset_initial_presets(); }
+    void restart_undo_history(const std::string& snapshot_name);
 
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
     void render_project_state_debug_window() const { dirty_state.render_debug_window(); }
@@ -7957,6 +7995,10 @@ struct Plater::priv
     void on_process_completed(SlicingProcessCompletedEvent&);
     // After a plate is sliced: says which lanes to load differently when that flushes clearly less.
     void show_lane_layout_advice();
+    // The advice the lane layout notice shows, with the slot order that applies it, when Apply can carry it out.
+    std::optional<std::pair<LaneLayoutAdvice, std::vector<int>>> applicable_lane_layout() const;
+    // The Reorder filaments dialog. On Apply, reorders the filament slots and slices the plate again.
+    void review_lane_layout(const LaneLayoutAdvice& advice, const std::vector<int>& new_slot_of);
     void on_export_began(wxCommandEvent&);
     void on_export_finished(wxCommandEvent&);
     void on_slicing_began();
@@ -12090,6 +12132,9 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
     // applied to the Print below, so the prism change rides this same apply.
     if (printer_technology == ptFFF && this->ensure_belt_purge_tower())
         return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
+    // Orca: refresh the flush volumes the lane layout advice reads, without marking the project modified.
+    if (printer_technology == ptFFF)
+        dirty_state.derive_project_config(&Sidebar::auto_calc_flushing_volumes_between_toolheads);
     // Update the "out of print bed" state of ModelInstances.
     update_print_volume_state();
     // Apply new config to the possibly running background task.
@@ -14057,14 +14102,56 @@ void Plater::priv::show_lane_layout_advice()
         // TRN Part of the lane layout advice. %1% is a filament number, %2% a lane number.
         moves += format_wxstr(_L("filament %1% in lane %2%"), filament + 1, advice->lane_of_filament[filament] + 1);
     }
-    const auto metres = [](double length_mm) { return wxString::Format("%.1f", length_mm / 1000.); };
-    // TRN %1% and %4% are numbers of lane swaps, %2% and %5% lengths in metres, %3% a list like "filament 2 in lane 4, filament 4 in lane 2".
+    // TRN %1% and %3% are like "12 lane swaps, 3.4 m flushed", %2% a list like "filament 2 in lane 4, filament 4 in lane 2".
     const wxString text = format_wxstr(_L("Loading the lanes differently would flush less on this plate.\n"
-                                          "Now: %1% lane swaps, %2% m flushed.\n"
-                                          "With %3%: %4% lane swaps, %5% m flushed."),
-                                       advice->current.lane_swaps, metres(advice->current.flushed_length), moves,
-                                       advice->best.lane_swaps, metres(advice->best.flushed_length));
-    notification_manager->push_lane_layout_advice_notification(into_u8(text));
+                                          "Now: %1%.\n"
+                                          "With %2%: %3%."),
+                                       lane_layout_cost_text(advice->current), moves, lane_layout_cost_text(advice->best));
+    // Only an advice Apply can carry out gets the link to the Reorder filaments dialog.
+    const std::string review = Ops::advised_filament_order(*advice) ? _u8L("Review") : std::string();
+    notification_manager->push_lane_layout_advice_notification(into_u8(text), review, [this](wxEvtHandler*) {
+        // Out of the notification's render pass, as the dialog is modal.
+        q->CallAfter([this] {
+            if (const auto applicable = applicable_lane_layout())
+                review_lane_layout(applicable->first, applicable->second);
+        });
+        return false;
+    });
+}
+
+std::optional<std::pair<LaneLayoutAdvice, std::vector<int>>> Plater::priv::applicable_lane_layout() const
+{
+    const Print *print = this->background_process.fff_print();
+    // The slice the notice was shown for, while it is still current.
+    const PrintStateBase::StateWithTimeStamp wipe_tower_state = print->step_state_with_timestamp(psWipeTower);
+    const std::optional<LaneLayoutAdvice>   &advice           = print->lane_layout_advice();
+    if (wipe_tower_state.state != PrintStateBase::DONE || wipe_tower_state.timestamp != m_lane_layout_advice_timestamp || !advice)
+        return std::nullopt;
+    std::optional<std::vector<int>> new_slot_of = Ops::advised_filament_order(*advice);
+    if (!new_slot_of)
+        return std::nullopt;
+    return std::make_pair(*advice, std::move(*new_slot_of));
+}
+
+void Plater::priv::review_lane_layout(const LaneLayoutAdvice& advice, const std::vector<int>& new_slot_of)
+{
+    const PresetBundle      &bundle = *wxGetApp().preset_bundle;
+    std::vector<std::string> names;
+    for (const std::string &preset_name : bundle.filament_presets) {
+        const Preset *preset = bundle.filaments.find_preset(preset_name);
+        names.push_back(preset != nullptr ? preset->label(false) : preset_name);
+    }
+    const auto      *colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour");
+    LaneLayoutDialog dialog(q, advice, filament_moves(new_slot_of, names, colours != nullptr ? colours->values : std::vector<std::string>()));
+    if (dialog.ShowModal() != wxID_OK)
+        return;
+    if (const Ops::Outcome<Ops::Done> reordered = Ops::reorder_filament_slots(new_slot_of); !reordered) {
+        MessageDialog refused(q, reordered.refusal().translated(), _L("Reorder filaments"), wxOK | wxICON_WARNING);
+        refused.ShowModal();
+        return;
+    }
+    notification_manager->close_notification_of_type(NotificationType::LaneLayoutAdvice);
+    q->request_slice(false);
 }
 
 void Plater::priv::on_export_began(wxCommandEvent& evt)
@@ -25478,6 +25565,15 @@ bool Plater::can_scale_to_print_volume() const { return p->can_scale_to_print_vo
 
 const UndoRedo::Stack& Plater::undo_redo_stack_main() const { return p->undo_redo_stack_main(); }
 void Plater::clear_undo_redo_stack_main() { p->undo_redo_stack_main().clear(); }
+void Plater::priv::restart_undo_history(const std::string& snapshot_name)
+{
+    assert(!inside_snapshot_capture());
+    undo_redo_stack_main().clear();
+    // The saved and backed-up states are not in the new history.
+    m_saved_timestamp = m_backup_timestamp = size_t(-1);
+    take_snapshot(snapshot_name);
+}
+void Plater::restart_undo_history(const std::string& snapshot_name) { p->restart_undo_history(snapshot_name); }
 void Plater::enter_gizmos_stack() { p->enter_gizmos_stack(); }
 bool Plater::leave_gizmos_stack() { return p->leave_gizmos_stack(); } // BBS: return false if not changed
 bool Plater::inside_snapshot_capture() { return p->inside_snapshot_capture(); }

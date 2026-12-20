@@ -1127,6 +1127,58 @@ TEST_CASE("a filament slot is deleted, or merged into another, unless it is the 
     CHECK(itself->english() == "A filament slot cannot be merged into itself.");
 }
 
+TEST_CASE("a filament order lists every slot once and moves no mixed slot, no slot above 32, and nothing while slicing",
+          "[Operations]")
+{
+    // Four physical slots: an exchange of two, a cycle of three, and no move.
+    const std::vector<unsigned char> physical(4, 0);
+    CHECK_FALSE(filament_order_refusal(physical, {1, 0, 2, 3}, false));
+    CHECK_FALSE(filament_order_refusal(physical, {1, 2, 0, 3}, false));
+    CHECK_FALSE(filament_order_refusal(physical, {0, 1, 2, 3}, false));
+
+    // Too few or too many slots, a slot named twice, and slots the project lacks.
+    for (const std::vector<int>& order :
+         std::vector<std::vector<int>>{{1, 0, 2}, {1, 0, 2, 3, 4}, {}, {1, 1, 2, 3}, {4, 1, 2, 3}, {-1, 1, 2, 3}}) {
+        INFO(order.size());
+        CHECK(code_of(filament_order_refusal(physical, order, false)) == "bad_slot_order");
+    }
+    const std::optional<Refusal> twice = filament_order_refusal(physical, {1, 1, 2, 3}, false);
+    REQUIRE(twice);
+    CHECK(twice->english() == "The new filament order must list each of the 4 slots exactly once.");
+
+    // Slot 4 is mixed: the other slots can move, but nothing can move into or out of slot 4.
+    const std::vector<unsigned char> mixed_last{0, 0, 0, 1};
+    CHECK_FALSE(filament_order_refusal(mixed_last, {2, 0, 1, 3}, false));
+    for (const std::vector<int>& order : std::vector<std::vector<int>>{{3, 1, 2, 0}, {0, 3, 1, 2}}) {
+        INFO(order[0] << ", " << order[1]);
+        const std::optional<Refusal> mixed = filament_order_refusal(mixed_last, order, false);
+        CHECK(code_of(mixed) == "mixed_slot_moves");
+        REQUIRE(mixed);
+        CHECK(mixed->english() == "Filament slot 4 is a mixed filament and cannot be moved.");
+    }
+
+    // Only slots 1 to 32 can move.
+    const std::vector<unsigned char> physical_34(34, 0);
+    std::vector<int>                 last_paintable, past_paintable;
+    for (int slot = 0; slot < 34; ++slot)
+        last_paintable.push_back(slot);
+    past_paintable = last_paintable;
+    std::swap(last_paintable[30], last_paintable[31]);
+    std::swap(past_paintable[31], past_paintable[32]);
+    CHECK_FALSE(filament_order_refusal(physical_34, last_paintable, false));
+    const std::optional<Refusal> unpaintable = filament_order_refusal(physical_34, past_paintable, false);
+    CHECK(code_of(unpaintable) == "slot_too_high");
+    REQUIRE(unpaintable);
+    CHECK(unpaintable->english() == "Filament slot 33 cannot be moved: only slots 1 to 32 can be reordered.");
+
+    // Nothing moves while a slice, an export or an upload runs.
+    const std::optional<Refusal> busy = filament_order_refusal(physical, {1, 0, 2, 3}, true);
+    CHECK(code_of(busy) == "slicing_in_progress");
+    REQUIRE(busy);
+    CHECK(busy->kind == RefusalKind::Busy);
+    CHECK(busy->english() == "Wait for the slicing, export or upload to finish.");
+}
+
 TEST_CASE("an export of some objects names objects the project has, in a format that writes objects", "[Operations]")
 {
     Slic3r::Model empty;

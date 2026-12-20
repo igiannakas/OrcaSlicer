@@ -244,6 +244,9 @@ public:
     // Loads a filament's preset into the filament tab without showing it, so that edits go to it. 0 based.
     bool load_filament_in_tab(size_t filament_id);
     void add_custom_filament(wxColour new_col, const std::string& preset_name = std::string(), bool skip_preset_validation = false);
+    // Moves the filament in slot i to slot new_slot_of[i] (0 based) with everything that refers to it. Clears the undo
+    // history, as undo would bring back the old model without the old filament order.
+    void reorder_filaments(const std::vector<int>& new_slot_of);
     bool is_new_project_in_gcode3mf();
     // BBS
     void on_bed_type_change(BedType bed_type);
@@ -337,6 +340,10 @@ public:
      * @param extruder_id Specifies the extruder id to calculate. -1 indicates all extruders indices.
      */
     void                    auto_calc_flushing_volumes(const int filament_idx = -1, const int extruder_id = -1);
+    // On a printer with lane_feeds, sets the flush volumes between filaments on different toolheads to their automatic
+    // values. Prints never use them and the flushing dialog hides them, but the lane layout advice reads them.
+    // Returns whether a value changed.
+    static bool             auto_calc_flushing_volumes_between_toolheads(DynamicPrintConfig &project_config);
     void                    jump_to_object(ObjectDataViewModelNode* item);
     void                    can_search();
 #ifdef _MSW_DARK_MODE
@@ -795,6 +802,9 @@ public:
     // For the memory statistics.
     const Slic3r::UndoRedo::Stack& undo_redo_stack_main() const;
     void clear_undo_redo_stack_main();
+    // Clears the undo history and starts it again from the current state; the project stays modified.
+    // Not inside a TakeSnapshot or SuppressSnapshots scope.
+    void restart_undo_history(const std::string& snapshot_name);
     // Enter / leave the Gizmos specific Undo / Redo stack. To be used by the SLA support point editing gizmo.
     void enter_gizmos_stack();
     // BBS: return false if not changed

@@ -75,6 +75,12 @@ std::optional<LaneLayoutAdvice> best_lane_layout(const FilamentSequenceOnToolhea
 // does not flush per toolhead, when a lane has no single toolhead, or when printing by object.
 std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print);
 
+// The 0-based slot each 0-based slot's filament moves to for the filaments to sit in the lanes the advice
+// gives them, slot n being lane n. Nothing when the advice moves no filament, gives a filament a lane
+// without a slot or two filaments one lane, or moves a mixed slot (filament_is_mixed, a missing flag
+// meaning physical) or a filament onto one.
+std::optional<std::vector<int>> advised_slot_order(const LaneLayoutAdvice &advice, const std::vector<unsigned char> &filament_is_mixed);
+
 } // namespace Slic3r
 
 #endif // slic3r_LaneLayout_hpp_

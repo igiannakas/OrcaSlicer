@@ -22,7 +22,9 @@
 #include "I18N.hpp"
 #include "format.hpp"
 #include "FilamentMixerModel.hpp"
+#include "IMEXHelpers.hpp"
 #include "LocalesUtils.hpp"
+#include "ParameterUtils.hpp"
 
 namespace Slic3r {
 namespace {
@@ -557,28 +559,134 @@ std::vector<int> expand_mixed_filament_ids(const std::vector<int> &filament_ids,
     return result;
 }
 
-void remap_mixed_components_on_delete(
-    const std::vector<unsigned char> &is_mixed,
-    std::vector<std::string>         &comp_strs,
-    unsigned int                      del_1based)
+namespace {
+
+// Rewrites each component of every mixed slot as new_component(component).
+template<class NewComponent>
+void remap_mixed_component_ids(const std::vector<unsigned char> &is_mixed, std::vector<std::string> &comp_strs, NewComponent new_component)
 {
     for (size_t i = 0; i < is_mixed.size(); ++i) {
         if (!is_mixed[i]) continue;
         if (i >= comp_strs.size() || comp_strs[i].empty()) continue;
 
         auto comps = parse_mixed_components(comp_strs[i]);
-        std::ostringstream ss;
-        for (size_t j = 0; j < comps.size(); ++j) {
-            if (j > 0) ss << ',';
-            if (comps[j] == del_1based)
-                ss << 0;
-            else if (comps[j] > del_1based)
-                ss << (comps[j] - 1);
-            else
-                ss << comps[j];
-        }
-        comp_strs[i] = ss.str();
+        for (unsigned int &comp : comps)
+            comp = new_component(comp);
+        comp_strs[i] = format_mixed_components(comps);
     }
+}
+
+// Remaps the filament numbers of a toolchange_cyclic_order value, keeping the text around them. A token
+// parse_cyclic_order() ignores stays as it is.
+bool remap_cyclic_order(std::string &order, const std::map<int, int> &slots)
+{
+    std::string remapped;
+    for (size_t start = 0;;) {
+        const size_t end   = std::min(order.find(',', start), order.size());
+        std::string  token = order.substr(start, end - start);
+        try {
+            size_t    number_end = 0;
+            const int filament   = std::stoi(token, &number_end);
+            const int moved      = remap_filament_id(filament, slots);
+            if (moved != filament && token.find_first_not_of(" \t\r\n", number_end) == std::string::npos) {
+                const size_t number_start = token.find_first_not_of(" \t\r\n");
+                token.replace(number_start, number_end - number_start, std::to_string(moved));
+            }
+        } catch (const std::exception &) {
+            // Not a number, kept as it is.
+        }
+        remapped += token;
+        if (end == order.size())
+            break;
+        remapped += ',';
+        start = end + 1;
+    }
+    if (remapped == order)
+        return false;
+    order = std::move(remapped);
+    return true;
+}
+
+bool remap_filament_ids(std::vector<int> &ids, const std::map<int, int> &slots)
+{
+    bool changed = false;
+    for (int &id : ids) {
+        const int moved = remap_filament_id(id, slots);
+        changed |= moved != id;
+        id = moved;
+    }
+    return changed;
+}
+
+} // namespace
+
+void remap_mixed_components_on_delete(
+    const std::vector<unsigned char> &is_mixed,
+    std::vector<std::string>         &comp_strs,
+    unsigned int                      del_1based)
+{
+    remap_mixed_component_ids(is_mixed, comp_strs, [del_1based](unsigned int comp) {
+        return comp == del_1based ? 0u : comp > del_1based ? comp - 1 : comp;
+    });
+}
+
+void remap_mixed_components(const std::vector<unsigned char> &is_mixed, std::vector<std::string> &comp_strs,
+                            const std::map<int, int> &slots)
+{
+    remap_mixed_component_ids(is_mixed, comp_strs, [&slots](unsigned int comp) { return unsigned(remap_filament_id(int(comp), slots)); });
+}
+
+bool remap_filament_slot_references(DynamicConfig &config, const std::map<int, int> &slots)
+{
+    bool changed = false;
+    for (const char *key : { "support_filament", "support_interface_filament", "brim_filament_id", "wipe_tower_filament" })
+        changed |= remap_filament_option(config, key, slots);
+    if (auto *cyclic_order = config.option<ConfigOptionString>("toolchange_cyclic_order"))
+        changed |= remap_cyclic_order(cyclic_order->value, slots);
+    if (auto *head_map = config.option<ConfigOptionString>("imex_head_filament_map")) {
+        std::map<int, int> filament_of_head = parse_imex_head_filament_map(head_map->value);
+        bool               heads_changed    = false;
+        for (auto &[head, filament] : filament_of_head) {
+            const int moved = remap_filament_id(filament, slots);
+            heads_changed |= moved != filament;
+            filament = moved;
+        }
+        if (heads_changed) {
+            head_map->value = format_imex_head_filament_map(filament_of_head);
+            changed         = true;
+        }
+    }
+    if (auto *first_layer = config.option<ConfigOptionInts>("first_layer_print_sequence"))
+        changed |= remap_filament_ids(first_layer->values, slots);
+    auto *other_layers      = config.option<ConfigOptionInts>("other_layers_print_sequence");
+    auto *other_layers_nums = config.option<ConfigOptionInt>("other_layers_print_sequence_nums");
+    if (other_layers != nullptr && other_layers_nums != nullptr) {
+        // Each group starts with its layer range, which is not a slot.
+        std::vector<LayerPrintSequence> sequences        = get_other_layers_print_sequence(other_layers_nums->value, other_layers->values);
+        bool                            sequence_changed = false;
+        for (LayerPrintSequence &sequence : sequences)
+            sequence_changed |= remap_filament_ids(sequence.second, slots);
+        if (sequence_changed) {
+            get_other_layers_print_sequence(sequences, other_layers_nums->value, other_layers->values);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool remap_filament_slot_options(DynamicConfig &config, const std::map<int, int> &slots)
+{
+    const bool features_changed = remap_feature_filaments(config, slots);
+    return remap_filament_slot_references(config, slots) || features_changed;
+}
+
+std::map<int, int> filament_slot_relocations(const std::vector<int> &new_slot_of)
+{
+    std::map<int, int> relocations;
+    for (int slot = 0; slot < int(new_slot_of.size()); ++slot)
+        if (new_slot_of[size_t(slot)] != slot)
+            relocations.emplace(slot, new_slot_of[size_t(slot)]);
+    return relocations;
 }
 
 std::vector<size_t> check_mixed_filament_diameter_consistency(

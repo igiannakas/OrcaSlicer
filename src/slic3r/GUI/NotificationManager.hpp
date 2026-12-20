@@ -328,8 +328,10 @@ public:
 	// fps is the measured frame rate, shown in the text.
 	// mode: the drag mode the notification offers, "shell" or "solid"
 	void push_preview_slow_render_notification(int fps, const std::string& mode);
-	// Stays until the user closes it or close_notification_of_type(NotificationType::LaneLayoutAdvice).
-	void push_lane_layout_advice_notification(const std::string& text);
+	// Stays until the user closes it or close_notification_of_type(NotificationType::LaneLayoutAdvice). A non-empty
+	// hypertext is a link that runs callback.
+	void push_lane_layout_advice_notification(const std::string& text, const std::string& hypertext = "",
+		std::function<bool(wxEvtHandler*)> callback = std::function<bool(wxEvtHandler*)>());
 	void push_orca_sync_conflict_notification(const std::string& text,
 		int conflict_code,
 		std::function<bool(wxEvtHandler*)> pull_callback,

@@ -456,6 +456,17 @@ public:
     // then move the new slots ahead of the mixed tail, as Sidebar::add_custom_filament does.
     void            set_num_filaments(unsigned int n, std::string new_col = "");
     void         update_num_filaments(unsigned int to_del_flament_id);
+    // The project arrays that hold one value per filament slot.
+    static const std::vector<std::string> &filament_slot_keys();
+    // Move the value of slot i of each filament_slot_keys() array in config to slot new_slot_of[i] (a
+    // permutation). An array shorter than new_slot_of is left as it is.
+    static void     permute_filament_slot_arrays(DynamicPrintConfig &config, const std::vector<int> &new_slot_of);
+    // Move the filament of slot i to slot new_slot_of[i]: its preset, project arrays, nozzle size and flush
+    // volumes, with the mixed components following their filaments. new_slot_of is a permutation of every
+    // slot that keeps the mixed slots in place.
+    void            apply_filament_slot_order(const std::vector<int> &new_slot_of);
+    // On a printer with lane_feeds, sets filament_map to the toolhead of each lane: there the toolhead belongs to the slot.
+    void            pin_filament_map_to_lanes(std::vector<int> &filament_map) const;
 
     void get_ams_cobox_infos(AMSComboInfo &combox_info);
     unsigned int sync_ams_list(std::vector<std::pair<DynamicPrintConfig *,std::string>> &unknowns, bool use_map, std::map<int, AMSMapInfo> &maps, bool enable_append, MergeFilamentInfo &merge_info, bool color_only = false);

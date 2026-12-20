@@ -66,6 +66,8 @@ public:
 
 	WipingDialog(wxWindow* parent, const int max_flush_volume = Slic3r::g_max_flush_volume);
 	static VolumeMatrix CalcFlushingVolumes(int extruder_id);
+	// The same with the preset bundle's full config, for a caller that has it already.
+	static VolumeMatrix CalcFlushingVolumes(int extruder_id, const Slic3r::DynamicPrintConfig& full_config);
 	std::vector<double> GetFlattenMatrix()const;
 	std::vector<double> GetMultipliers()const;
 	bool GetSubmitFlag() const { return m_submit_flag; }

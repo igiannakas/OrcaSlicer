@@ -12,11 +12,19 @@
 namespace Slic3r {
 
 class ConfigBase;
+class DynamicConfig;
 
 inline constexpr const char *feature_filament_keys[] = {
     "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
     "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id"
 };
+
+// The one-based slot `id` is remapped to by `slots`, as below; 0 and slots the map lacks stay.
+inline int remap_filament_id(int id, const std::map<int, int> &slots)
+{
+    const auto relocation = slots.find(id - 1);
+    return id >= 1 && relocation != slots.end() ? relocation->second + 1 : id;
+}
 
 // Config values are one-based (0 inherits). The map uses zero-based slots, with -1 for a removed slot.
 template<class Config>
@@ -25,12 +33,10 @@ bool remap_filament_option(Config &config, const char *key, const std::map<int, 
     if (!config.has(key))
         return false;
     const int slot = config.opt_int(key);
-    if (slot <= 0)
+    const int remapped = remap_filament_id(slot, slots);
+    if (remapped == slot)
         return false;
-    const auto it = slots.find(slot - 1);
-    if (it == slots.end() || it->second + 1 == slot)
-        return false;
-    config.set(key, it->second + 1);
+    config.set(key, remapped);
     return true;
 }
 
@@ -42,6 +48,19 @@ bool remap_feature_filaments(Config &config, const std::map<int, int> &slots)
         changed |= remap_filament_option(config, key, slots);
     return changed;
 }
+
+// Remaps the options other than extruder and the feature keys that name slots: the support, support
+// interface, brim and wipe tower filaments, toolchange_cyclic_order, imex_head_filament_map and the layer
+// print sequences. A text value is rewritten only where one of its slot numbers changes.
+bool remap_filament_slot_references(DynamicConfig &config, const std::map<int, int> &slots);
+
+// Every option of a print or plate config that names a slot: remap_feature_filaments() and
+// remap_filament_slot_references().
+bool remap_filament_slot_options(DynamicConfig &config, const std::map<int, int> &slots);
+
+// The map of the functions above for a new slot order: slot i moves to new_slot_of[i], which must be a
+// permutation. Slots that stay are left out.
+std::map<int, int> filament_slot_relocations(const std::vector<int> &new_slot_of);
 
 // Photoshop-style gradient curve control point in [0,1] x [0,1].
 // (x, y) is the anchor position; (m_in, m_out) are optional cubic Hermite tangent
@@ -175,6 +194,11 @@ void remap_mixed_components_on_delete(
     const std::vector<unsigned char> &is_mixed,
     std::vector<std::string>         &comp_strs,
     unsigned int                      del_1based);
+
+// Remap mixed filament component references by `slots` (zero-based, as in remap_filament_option; a
+// removed component becomes 0).
+void remap_mixed_components(const std::vector<unsigned char> &is_mixed, std::vector<std::string> &comp_strs,
+                            const std::map<int, int> &slots);
 
 // Mixed slots whose physical components are given different nozzle sizes (filament_diameter_map, 0-based).
 // An empty entry means the printer's nozzle; mixing it with a chosen size counts as a mismatch only when the

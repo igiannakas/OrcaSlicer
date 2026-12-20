@@ -4655,13 +4655,9 @@ bool model_has_advanced_features(const Model &model)
     return false;
 }
 
-void remap_model_filament_configs(Model &model, const std::map<int, int> &slots, bool include_extruder)
+// Calls remap on every config of the model: materials, objects, layer ranges and volumes.
+template<class Remap> static void remap_each_model_config(Model &model, Remap remap)
 {
-    auto remap = [&](ModelConfig &config) {
-        remap_feature_filaments(config, slots);
-        if (include_extruder)
-            remap_filament_option(config, "extruder", slots);
-    };
     for (auto &[id, material] : model.materials)
         remap(material->config);
     for (ModelObject *object : model.objects) {
@@ -4671,6 +4667,15 @@ void remap_model_filament_configs(Model &model, const std::map<int, int> &slots,
         for (ModelVolume *volume : object->volumes)
             remap(volume->config);
     }
+}
+
+void remap_model_filament_configs(Model &model, const std::map<int, int> &slots, bool include_extruder)
+{
+    remap_each_model_config(model, [&](ModelConfig &config) {
+        remap_feature_filaments(config, slots);
+        if (include_extruder)
+            remap_filament_option(config, "extruder", slots);
+    });
 }
 
 void remap_model_filament_slots(Model &model, const std::map<int, int> &slot_relocations)
@@ -4690,6 +4695,21 @@ void remap_model_filament_slots(Model &model, const std::map<int, int> &slot_rel
     for (ModelObject *object : model.objects)
         for (ModelVolume *volume : object->volumes)
             volume->mmu_segmentation_facets.remap_states(*volume, paint_state_map);
+}
+
+void apply_filament_slot_order(Model &model, const std::vector<int> &new_slot_of)
+{
+    const std::map<int, int> slots = filament_slot_relocations(new_slot_of);
+    remap_model_filament_slots(model, slots);
+    remap_each_model_config(model, [&slots](ModelConfig &config) {
+        DynamicPrintConfig remapped = config.get();
+        if (remap_filament_slot_references(remapped, slots))
+            config.assign_config(std::move(remapped));
+    });
+    for (auto &[plate, info] : model.plates_custom_gcodes)
+        for (CustomGCode::Item &item : info.gcodes)
+            if (item.type == CustomGCode::ToolChange || item.type == CustomGCode::ColorChange)
+                item.extruder = remap_filament_id(item.extruder, slots);
 }
 
 #ifndef NDEBUG

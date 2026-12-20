@@ -1156,6 +1156,10 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
 // nozzles it shares with the new one; a new cell is the sum of the pair's per-filament flush volumes.
 // to_delete_filament_id is the slot the old layout had and the new one lacks, or size_t(-1) for none.
 void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id = size_t(-1));
+// Move the flush volumes of filament i to filament new_slot_of[i] (a permutation) in every nozzle block of
+// flush_volumes_matrix and in flush_volumes_vector. A matrix that is not whole blocks of
+// new_slot_of.size()^2 cells, or a vector shorter than two values per filament, is left as it is.
+void permute_flush_volumes(DynamicPrintConfig &config, const std::vector<int> &new_slot_of);
 
 extern void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPrintConfig& dest_config, std::vector<int> variant_index, std::set<std::string>& key_set1, int stride = 1);
 extern void compute_filament_override_value(const std::string& opt_key, const ConfigOption *opt_old_machine, const ConfigOption *opt_new_machine, const ConfigOption *opt_new_filament, const DynamicPrintConfig& new_full_config,
@@ -3020,6 +3024,8 @@ std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
 // Of the filaments filament_indices, the ones each 1-based toolhead of the parsed list feeds, for the
 // toolheads that feed more than one. Only such filaments are ever flushed into each other.
 std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
+// Whether 0-based filaments a and b go to the same toolhead of the parsed list. A filament past the list has none.
+bool filaments_share_a_toolhead(const std::vector<int> &toolheads, size_t a, size_t b);
 // The parsed lane_feeds when it applies: more than one nozzle and not single extruder multi material.
 std::vector<int> configured_lane_feeds(const ConfigBase &config);
 // Writes the configured lane_feeds of config into filament_map (slots past the list keep their value) and selects

@@ -4589,6 +4589,26 @@ void PresetBundle::export_selections(AppConfig &config)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": printer %1%, print %2%, filaments[0] %3% ")%printers.get_selected_preset_name() % prints.get_selected_preset_name() %filament_presets[0];
 }
 
+const std::vector<std::string> &PresetBundle::filament_slot_keys()
+{
+    static const std::vector<std::string> keys = {
+        "filament_colour",
+        "filament_colour_type",
+        "filament_multi_colour",
+        "filament_map",
+        "filament_nozzle_map",
+        "filament_volume_map",
+        "filament_is_mixed",
+        "filament_mixed_components",
+        "filament_mixed_sublayer_ratios",
+        "filament_mixed_gradient",
+        "filament_mixed_gradient_range",
+        "filament_mixed_gradient_curve",
+        "filament_mixed_gradient_per_part",
+    };
+    return keys;
+}
+
 void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
 {
     unsigned old_filament_count = this->filament_presets.size();
@@ -4738,6 +4758,62 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
         erase_or_resize(opt->values);
 
     update_multi_material_filament_presets(to_del_flament_id);
+}
+
+// Move the value of slot i to slot new_slot_of[i]; a list shorter than the slots is left as it is.
+template<class T> static void permute_slot_values(std::vector<T> &values, const std::vector<int> &new_slot_of)
+{
+    if (values.size() < new_slot_of.size())
+        return;
+    const std::vector<T> old_values(values.begin(), values.begin() + new_slot_of.size());
+    for (size_t slot = 0; slot < new_slot_of.size(); ++slot)
+        values[size_t(new_slot_of[slot])] = old_values[slot];
+}
+
+static void permute_slot_option(ConfigOption *option, const std::vector<int> &new_slot_of)
+{
+    auto *values = dynamic_cast<ConfigOptionVectorBase *>(option);
+    if (values == nullptr || values->size() < new_slot_of.size())
+        return;
+    const std::unique_ptr<ConfigOption> old_values(values->clone());
+    for (size_t slot = 0; slot < new_slot_of.size(); ++slot)
+        values->set_at(old_values.get(), size_t(new_slot_of[slot]), slot);
+}
+
+void PresetBundle::permute_filament_slot_arrays(DynamicPrintConfig &config, const std::vector<int> &new_slot_of)
+{
+    for (const std::string &key : filament_slot_keys())
+        permute_slot_option(config.option(key), new_slot_of);
+}
+
+void PresetBundle::pin_filament_map_to_lanes(std::vector<int> &filament_map) const
+{
+    // apply_lane_feeds() also sets the map mode of the config it is given, so it gets a copy.
+    DynamicPrintConfig printer_config = this->printers.get_edited_preset().config;
+    apply_lane_feeds(printer_config, filament_map);
+}
+
+void PresetBundle::apply_filament_slot_order(const std::vector<int> &new_slot_of)
+{
+    assert(new_slot_of.size() == this->filament_presets.size());
+    permute_slot_values(this->filament_presets, new_slot_of);
+    permute_slot_values(this->ams_multi_color_filment, new_slot_of);
+    permute_filament_slot_arrays(this->project_config, new_slot_of);
+    if (auto *filament_map = this->project_config.option<ConfigOptionInts>("filament_map"))
+        pin_filament_map_to_lanes(filament_map->values);
+    permute_flush_volumes(this->project_config, new_slot_of);
+
+    // Mixed nozzle sizes: each filament keeps its size, and the rack follows the new order.
+    if (auto *diameter_map = this->project_config.option<ConfigOptionStrings>("filament_diameter_map");
+        diameter_map && diameter_map->values.size() >= new_slot_of.size()) {
+        permute_slot_option(diameter_map, new_slot_of);
+        this->update_multi_nozzle_rack();
+    }
+
+    auto *is_mixed = this->project_config.option<ConfigOptionBools>("filament_is_mixed");
+    auto *comps    = this->project_config.option<ConfigOptionStrings>("filament_mixed_components");
+    if (is_mixed && comps)
+        remap_mixed_components(is_mixed->values, comps->values, filament_slot_relocations(new_slot_of));
 }
 
 bool PresetBundle::is_mixed_filament(size_t idx) const

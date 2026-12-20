@@ -126,6 +126,14 @@ void ProjectDirtyStateManager::reset_initial_presets()
     m_initial_project_config = app.preset_bundle->project_config;
 }
 
+bool ProjectDirtyStateManager::derive_project_config(const std::function<bool(DynamicPrintConfig &)> &derive)
+{
+    if (!derive(wxGetApp().preset_bundle->project_config))
+        return false;
+    derive(m_initial_project_config);
+    return true;
+}
+
 #if ENABLE_PROJECT_DIRTY_STATE_DEBUG_WINDOW
 void ProjectDirtyStateManager::render_debug_window() const
 {

@@ -2556,9 +2556,10 @@ void NotificationManager::push_preview_slow_render_notification(int fps, const s
 	push_notification_data(std::make_unique<NotificationManager::PreviewSlowRenderNotification>(data, m_id_provider, m_evt_handler, mode), 0);
 }
 
-void NotificationManager::push_lane_layout_advice_notification(const std::string& text)
+void NotificationManager::push_lane_layout_advice_notification(const std::string& text, const std::string& hypertext,
+	std::function<bool(wxEvtHandler*)> callback)
 {
-	push_notification_data({ NotificationType::LaneLayoutAdvice, NotificationLevel::ImportantNotificationLevel, 0, text }, 0);
+	push_notification_data({ NotificationType::LaneLayoutAdvice, NotificationLevel::ImportantNotificationLevel, 0, text, hypertext, callback }, 0);
 }
 
 void NotificationManager::push_orca_sync_conflict_notification(const std::string& text,

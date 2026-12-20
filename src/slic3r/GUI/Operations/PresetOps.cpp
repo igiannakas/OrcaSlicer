@@ -1,6 +1,8 @@
 #include "PresetOps.hpp"
 
+#include "GizmoOps.hpp"
 #include "Outcome.hpp"
+#include "PlateOps.hpp"
 
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -16,6 +18,8 @@
 #include "slic3r/GUI/Tab.hpp"
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/LaneLayout.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -548,6 +552,81 @@ Outcome<DeletedFilament> delete_filament_slot(const DeleteFilamentArgs& args)
     for (const std::size_t broken : sidebar.broken_mixed_filaments())
         deleted.broken_mixed.push_back(int(broken) + 1);
     return deleted;
+}
+
+namespace {
+
+// Whether each filament slot of the project holds a mixed filament.
+std::vector<unsigned char> mixed_slots(const PresetBundle& bundle)
+{
+    std::vector<unsigned char> is_mixed;
+    for (std::size_t slot = 0; slot < bundle.filament_presets.size(); ++slot)
+        is_mixed.push_back(bundle.is_mixed_filament(slot));
+    return is_mixed;
+}
+
+} // namespace
+
+std::optional<Refusal> filament_order_refusal(const std::vector<unsigned char>& is_mixed, const std::vector<int>& new_slot_of,
+                                              bool busy)
+{
+    const Refusal bad_order{RefusalKind::Precondition, "bad_slot_order",
+                            // TRN %1% is the number of filament slots.
+                            L("The new filament order must list each of the %1% slots exactly once."), {std::to_string(is_mixed.size())}};
+    if (new_slot_of.size() != is_mixed.size())
+        return bad_order;
+    std::vector<bool> taken(is_mixed.size(), false);
+    for (const int slot : new_slot_of) {
+        if (slot < 0 || std::size_t(slot) >= taken.size() || taken[std::size_t(slot)])
+            return bad_order;
+        taken[std::size_t(slot)] = true;
+    }
+    for (std::size_t slot = 0; slot < new_slot_of.size(); ++slot) {
+        if (std::size_t(new_slot_of[slot]) == slot)
+            continue;
+        // A slot that receives a filament also gives one away, so checking the slots that move is enough.
+        if (is_mixed[slot])
+            return Refusal{RefusalKind::Precondition, "mixed_slot_moves",
+                           // TRN %1% is a filament slot number.
+                           L("Filament slot %1% is a mixed filament and cannot be moved."), {std::to_string(slot + 1)}};
+        // The paint remap (remap_model_filament_slots()) has a table of 32 slots.
+        if (slot >= std::size_t(EnforcerBlockerType::ExtruderMax))
+            return Refusal{RefusalKind::Precondition, "slot_too_high",
+                           // TRN %1% is a filament slot number, %2% the last slot that can be moved.
+                           L("Filament slot %1% cannot be moved: only slots 1 to %2% can be reordered."),
+                           {std::to_string(slot + 1), std::to_string(int(EnforcerBlockerType::ExtruderMax))}};
+    }
+    if (busy)
+        return Refusal{RefusalKind::Busy, "slicing_in_progress", L("Wait for the slicing, export or upload to finish.")};
+    return std::nullopt;
+}
+
+Outcome<Done> reorder_filament_slots(const std::vector<int>& new_slot_of)
+{
+    assert(wxThread::IsMain());
+    Plater& plater = *wxGetApp().plater();
+    if (std::optional<Refusal> refusal = filament_list_refusal(plater))
+        return *refusal;
+    if (std::optional<Refusal> refusal = filament_order_refusal(mixed_slots(*wxGetApp().preset_bundle), new_slot_of,
+                                                                plater.is_slicing_any() || plater.is_export_gcode_scheduled()))
+        return *refusal;
+    if (!plater.get_ui_job_worker().is_idle())
+        return job_running();
+    if (filament_slot_relocations(new_slot_of).empty())
+        return Done{};
+    // Close the paint gizmo first: it writes its paint to the model when it closes.
+    close_open_gizmo();
+    plater.sidebar().reorder_filaments(new_slot_of);
+    return Done{};
+}
+
+std::optional<std::vector<int>> advised_filament_order(const LaneLayoutAdvice& advice)
+{
+    const std::vector<unsigned char> is_mixed    = mixed_slots(*wxGetApp().preset_bundle);
+    std::optional<std::vector<int>>  new_slot_of = advised_slot_order(advice, is_mixed);
+    if (new_slot_of && filament_order_refusal(is_mixed, *new_slot_of, false))
+        return std::nullopt;
+    return new_slot_of;
 }
 
 std::optional<Refusal> mixed_filament_refusal(const std::vector<std::string>& types, const std::vector<int>& components,

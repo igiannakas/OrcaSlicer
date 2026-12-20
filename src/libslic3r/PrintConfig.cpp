@@ -255,6 +255,11 @@ std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vecto
     return filaments_of_toolhead;
 }
 
+bool filaments_share_a_toolhead(const std::vector<int> &toolheads, size_t a, size_t b)
+{
+    return a < toolheads.size() && b < toolheads.size() && toolheads[a] == toolheads[b];
+}
+
 std::vector<int> configured_lane_feeds(const ConfigBase &config)
 {
     const auto *map_text        = dynamic_cast<const ConfigOptionString*>(config.option("lane_feeds"));
@@ -12740,6 +12745,29 @@ void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filament
             }
         }
     config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = new_matrix;
+}
+
+void permute_flush_volumes(DynamicPrintConfig &config, const std::vector<int> &new_slot_of)
+{
+    const size_t num_filaments = new_slot_of.size();
+    const size_t block_size    = num_filaments * num_filaments;
+    if (auto *matrix = config.option<ConfigOptionFloats>("flush_volumes_matrix");
+        matrix != nullptr && block_size > 0 && matrix->values.size() % block_size == 0) {
+        const std::vector<double> old_matrix = matrix->values;
+        for (size_t block = 0; block < old_matrix.size(); block += block_size)
+            for (size_t from = 0; from < num_filaments; ++from)
+                for (size_t to = 0; to < num_filaments; ++to)
+                    matrix->values[block + size_t(new_slot_of[from]) * num_filaments + size_t(new_slot_of[to])] =
+                        old_matrix[block + from * num_filaments + to];
+    }
+    // Two values per filament: the flush it needs after another filament and before one.
+    if (auto *pairs = config.option<ConfigOptionFloats>("flush_volumes_vector"); pairs != nullptr && pairs->values.size() >= 2 * num_filaments) {
+        const std::vector<double> old_pairs = pairs->values;
+        for (size_t filament = 0; filament < num_filaments; ++filament) {
+            pairs->values[2 * size_t(new_slot_of[filament])]     = old_pairs[2 * filament];
+            pairs->values[2 * size_t(new_slot_of[filament]) + 1] = old_pairs[2 * filament + 1];
+        }
+    }
 }
 
 
