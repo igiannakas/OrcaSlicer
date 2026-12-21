@@ -323,6 +323,23 @@ TEST_CASE("Without a configured lane_feeds the filaments are not placed by one",
     CHECK(filament_changes(gcode).size() >= 3);
 }
 
+TEST_CASE("lane_feeds on a one-toolhead rack flushes and assigns the tools as without it", "[lane_feeds]")
+{
+    Print              print;
+    Model              model;
+    DynamicPrintConfig config = lane_printer_config("1:1,1:2,1:3", 1, 3);
+    config.set_deserialize_strict("extruder_max_nozzle_count", "3");
+    init_cube_on_filament(print, model, config, 1);
+    const MachineTopology &t = *print.topology();
+
+    CHECK_FALSE(t.lanes_pick_tools());
+    // Upstream's expressions, which have no lanes_pick_tools().
+    CHECK(print.flushes_per_toolhead() ==
+          (print.takes_filament_mapping() && !print.config().single_extruder_multi_material.value && t.tools.size() > 1));
+    CHECK(print.filament_map_assigns_tools() ==
+          (print.is_BBL_printer() || (t.tools.size() == 1 && t.has_nozzle_rack()) || print.takes_filament_mapping()));
+}
+
 TEST_CASE("Print::validate checks lane_feeds", "[lane_feeds]")
 {
     SECTION("an entry that is not a toolhead of the printer is an error") {
