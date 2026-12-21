@@ -308,9 +308,9 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
     return t;
 }
 
-bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping)
+bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
-    return vendor_groups_filaments || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping ||
+    return groups_filaments_onto_nozzles || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping ||
            topology.lanes_pick_tools();
 }
 
@@ -322,11 +322,11 @@ static MachineTopology describe_printer_config(const ConfigBase &printer_config)
     return describe_topology(config, printer_config);
 }
 
-bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping)
+bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
     // The filament switcher changes only the extruder_ams_count units, which have no lane_feeds, so it does not change
     // the answer.
-    return filament_map_assigns_tools(describe_printer_config(printer_config), vendor_groups_filaments, takes_filament_mapping);
+    return filament_map_assigns_tools(describe_printer_config(printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);
 }
 
 std::vector<int> configured_lane_feeds(const ConfigBase &config)
