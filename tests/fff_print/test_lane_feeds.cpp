@@ -1104,7 +1104,7 @@ TEST_CASE("The lane layout advice of a print with cyclic ordering and reduced pu
 }
 
 TEST_CASE("A print with its filaments moved to the advised slots prints the same and flushes as the advice promised",
-          "[lane_feeds][lane_layout]")
+          "[LaneFeeds][LaneLayout]")
 {
     const DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
     Print print;
@@ -1150,8 +1150,8 @@ TEST_CASE("A print with its filaments moved to the advised slots prints the same
     CHECK(lane_swaps_of(filaments_of(emitted), two_lanes_on_toolhead_1_values) == advice.best.lane_swaps);
 }
 
-TEST_CASE("The flush volumes between filaments that share no toolhead change neither the G-code nor the current lane layout cost",
-          "[lane_feeds][lane_layout]")
+TEST_CASE("The flush volumes the flushing dialog does not show change neither the G-code nor the current lane layout cost",
+          "[LaneFeeds][LaneLayout]")
 {
     const DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
     Print                    print;
@@ -1160,24 +1160,26 @@ TEST_CASE("The flush volumes between filaments that share no toolhead change nei
     REQUIRE(print.lane_layout_advice());
     const LaneLayoutAdvice advice = *print.lane_layout_advice();
 
-    // Add 500 mm3 to every volume between filaments on different toolheads, in every block.
-    DynamicPrintConfig     unshared_changed = config;
-    const std::vector<int> toolheads        = configured_lane_feeds(config);
-    std::vector<double>   &matrix           = unshared_changed.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
-    int                    changed_volumes  = 0;
+    // The dialog shows a volume in the block of the toolhead both its filaments feed. Add 500 mm3 to all others.
+    DynamicPrintConfig     unseen_changed  = config;
+    const std::vector<int> toolheads       = configured_lane_feeds(config);
+    std::vector<double>   &matrix          = unseen_changed.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    int                    changed_volumes = 0;
     for (int toolhead = 0; toolhead < toolhead_count; ++toolhead)
         for (int from = 0; from < filament_count; ++from)
-            for (int to = 0; to < filament_count; ++to)
-                if (from != to && !filaments_share_a_toolhead(toolheads, size_t(from), size_t(to))) {
+            for (int to = 0; to < filament_count; ++to) {
+                const bool shown = toolheads[size_t(from)] == toolhead + 1 && toolheads[size_t(to)] == toolhead + 1;
+                if (from != to && !shown) {
                     matrix[size_t((toolhead * filament_count + from) * filament_count + to)] += 500.;
                     ++changed_volumes;
                 }
-    // Twenty pairs of five filaments, less filaments 1 and 2 both ways, in four blocks.
-    REQUIRE(changed_volumes == 72);
+            }
+    // Twenty pairs of five filaments in four blocks, less filaments 1 and 2 both ways in the block of toolhead 1.
+    REQUIRE(changed_volumes == 78);
 
     Print             changed_print;
     Model             changed_model;
-    const std::string changed_gcode = slice_boxes(changed_print, changed_model, unshared_changed, boxes_on_all_filaments);
+    const std::string changed_gcode = slice_boxes(changed_print, changed_model, unseen_changed, boxes_on_all_filaments);
     CHECK(differing_lines(gcode, changed_gcode) == std::vector<std::string>{ "; flush_volumes_matrix" });
 
     REQUIRE(changed_print.lane_layout_advice());
@@ -1186,4 +1188,12 @@ TEST_CASE("The flush volumes between filaments that share no toolhead change nei
     CHECK(changed_advice.current.lane_swaps == advice.current.lane_swaps);
     // Other layouts, which put those filaments on one toolhead, read them.
     CHECK(changed_advice.best.flushed_length != advice.best.flushed_length);
+
+    // A volume the dialog shows, from filament 1 to filament 2 on toolhead 1, changes what the print flushes.
+    DynamicPrintConfig shown_changed = config;
+    shown_changed.option<ConfigOptionFloats>("flush_volumes_matrix")->values[1] += 500.;
+    Print             shown_print;
+    Model             shown_model;
+    const std::string shown_gcode = slice_boxes(shown_print, shown_model, shown_changed, boxes_on_all_filaments);
+    CHECK(lane_swap_flushed_length(filament_changes(shown_gcode), toolheads) > lane_swap_flushed_length(filament_changes(gcode), toolheads));
 }

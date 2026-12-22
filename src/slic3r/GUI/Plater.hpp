@@ -342,10 +342,9 @@ public:
      * @param extruder_id Specifies the extruder id to calculate. -1 indicates all extruders indices.
      */
     void                    auto_calc_flushing_volumes(const int filament_idx = -1, const int extruder_id = -1);
-    // On a printer with lane_feeds, sets the flush volumes between filaments on different toolheads to their automatic
-    // values. Prints never use them and the flushing dialog hides them, but the lane layout advice reads them.
-    // Returns whether a value changed.
-    static bool             auto_calc_flushing_volumes_between_toolheads(DynamicPrintConfig &project_config);
+    // On a printer with lane_feeds, sets the flush volumes the flushing dialog does not show to their automatic values.
+    // Prints never use them, but the lane layout advice reads them. Returns whether a value changed.
+    static bool             auto_calc_unseen_flushing_volumes(DynamicPrintConfig &project_config);
     void                    jump_to_object(ObjectDataViewModelNode* item);
     void                    can_search();
 #ifdef _MSW_DARK_MODE

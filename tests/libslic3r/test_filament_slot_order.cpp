@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -133,6 +134,11 @@ TEST_CASE("advised_slot_order moves each filament to the slot of its advised lan
     CHECK_FALSE(advised_slot_order(advice_of({ 4, 1, 2, 3 }), no_mixed));
     CHECK_FALSE(advised_slot_order(advice_of({ -1, 1, 2, 3 }), no_mixed));
     CHECK_FALSE(advised_slot_order(advice_of({ 1, 1, 2, 3 }), no_mixed));
+
+    // With nozzles of different sizes the costs behind the advice are not reliable.
+    LaneLayoutAdvice different_nozzles    = advice_of(swap_of_two);
+    different_nozzles.nozzle_sizes_differ = true;
+    CHECK_FALSE(advised_slot_order(different_nozzles, no_mixed));
 
     // Slot 4 is mixed: the physical slots may exchange, but none may take its place and it may not move.
     const std::vector<unsigned char> last_mixed{ 0, 0, 0, 1 };

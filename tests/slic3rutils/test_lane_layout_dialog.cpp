@@ -5,6 +5,7 @@
 #include "libslic3r/LaneLayout.hpp"
 
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r::GUI;
@@ -35,12 +36,14 @@ TEST_CASE("the Reorder filaments dialog lists each filament that moves, in slot 
     CHECK(unnamed[1].colour.empty());
 }
 
-TEST_CASE("the lane layout notice and dialog give a cost in lane swaps and metres flushed", "[LaneLayout]")
+TEST_CASE("the lane layout notice and dialog give the costs of both layouts in lane swaps and metres flushed", "[LaneLayout]")
 {
-    Slic3r::LaneLayoutCost cost;
-    cost.lane_swaps     = 12;
-    cost.flushed_length = 3456.;
-    CHECK(lane_layout_cost_text(cost) == "12 lane swaps, 3.5 m flushed");
-    cost.lane_swaps = 1;
-    CHECK(lane_layout_cost_text(cost) == "1 lane swap, 3.5 m flushed");
+    Slic3r::LaneLayoutAdvice advice;
+    advice.current.lane_swaps     = 12;
+    advice.current.flushed_length = 3456.;
+    advice.best.lane_swaps        = 1;
+    advice.best.flushed_length    = 240.;
+    CHECK(lane_layout_cost_lines(advice) == "Now: 12 lane swaps, 3.5 m flushed\nNew layout: 1 lane swap, 0.2 m flushed");
+    std::swap(advice.current, advice.best);
+    CHECK(lane_layout_cost_lines(advice) == "Now: 1 lane swap, 0.2 m flushed\nNew layout: 12 lane swaps, 3.5 m flushed");
 }

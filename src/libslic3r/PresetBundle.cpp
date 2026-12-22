@@ -4787,13 +4787,6 @@ void PresetBundle::permute_filament_slot_arrays(DynamicPrintConfig &config, cons
         permute_slot_option(config.option(key), new_slot_of);
 }
 
-void PresetBundle::pin_filament_map_to_lanes(std::vector<int> &filament_map) const
-{
-    // apply_lane_feeds() also sets the map mode of the config it is given, so it gets a copy.
-    DynamicPrintConfig printer_config = this->printers.get_edited_preset().config;
-    apply_lane_feeds(printer_config, filament_map);
-}
-
 void PresetBundle::apply_filament_slot_order(const std::vector<int> &new_slot_of)
 {
     assert(new_slot_of.size() == this->filament_presets.size());
@@ -4801,7 +4794,7 @@ void PresetBundle::apply_filament_slot_order(const std::vector<int> &new_slot_of
     permute_slot_values(this->ams_multi_color_filment, new_slot_of);
     permute_filament_slot_arrays(this->project_config, new_slot_of);
     if (auto *filament_map = this->project_config.option<ConfigOptionInts>("filament_map"))
-        pin_filament_map_to_lanes(filament_map->values);
+        apply_lane_feeds(this->printers.get_edited_preset().config, filament_map->values); // the toolhead belongs to the lane
     permute_flush_volumes(this->project_config, new_slot_of);
 
     // Mixed nozzle sizes: each filament keeps its size, and the rack follows the new order.

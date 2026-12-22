@@ -338,7 +338,7 @@ std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print)
 
 std::optional<std::vector<int>> advised_slot_order(const LaneLayoutAdvice &advice, const std::vector<unsigned char> &filament_is_mixed)
 {
-    if (!advice.moves_filaments())
+    if (advice.nozzle_sizes_differ || !advice.moves_filaments())
         return std::nullopt;
     const size_t      slot_count = advice.lane_of_filament.size();
     const auto        is_mixed   = [&filament_is_mixed](size_t slot) { return slot < filament_is_mixed.size() && filament_is_mixed[slot]; };

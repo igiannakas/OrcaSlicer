@@ -179,18 +179,3 @@ TEST_CASE("filaments_sharing_a_toolhead lists the filaments of each toolhead tha
         CHECK(filaments_sharing_a_toolhead({ 1 }, { 0, 1, 2 }).empty());
     }
 }
-
-TEST_CASE("filaments_share_a_toolhead pairs the filaments of one toolhead only", "[lane_feeds]")
-{
-    const std::vector<int> toolheads{ 1, 1, 2, 3, 2 };
-    CHECK(filaments_share_a_toolhead(toolheads, 0, 1));
-    CHECK(filaments_share_a_toolhead(toolheads, 4, 2));
-    CHECK(filaments_share_a_toolhead(toolheads, 3, 3));
-    CHECK_FALSE(filaments_share_a_toolhead(toolheads, 1, 2));
-    CHECK_FALSE(filaments_share_a_toolhead(toolheads, 3, 4));
-    // A filament past the list feeds no toolhead, so it shares one with no filament, itself included.
-    CHECK_FALSE(filaments_share_a_toolhead(toolheads, 0, 5));
-    CHECK_FALSE(filaments_share_a_toolhead(toolheads, 5, 0));
-    CHECK_FALSE(filaments_share_a_toolhead(toolheads, 5, 5));
-    CHECK_FALSE(filaments_share_a_toolhead({}, 0, 1));
-}

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <assert.h>
+#include <functional>
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Config.hpp"
 #include <boost/log/trivial.hpp>

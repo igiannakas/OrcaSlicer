@@ -5979,7 +5979,7 @@ void PartPlate::apply_filament_slot_order(const std::vector<int>& new_slot_of)
 {
     PresetBundle::permute_filament_slot_arrays(m_config, new_slot_of);
     if (auto *filament_map = m_config.option<ConfigOptionInts>("filament_map"))
-        wxGetApp().preset_bundle->pin_filament_map_to_lanes(filament_map->values);
+        apply_lane_feeds(wxGetApp().preset_bundle->printers.get_edited_preset().config, filament_map->values);
     remap_filament_slot_options(m_config, filament_slot_relocations(new_slot_of));
     update_slice_result_valid_state(false);
 }

@@ -12,7 +12,6 @@
 namespace Slic3r {
 
 struct LaneLayoutAdvice;
-struct LaneLayoutCost;
 
 namespace GUI {
 
@@ -30,8 +29,8 @@ struct FilamentMove
 std::vector<FilamentMove> filament_moves(const std::vector<int>& new_slot_of, const std::vector<std::string>& names,
                                          const std::vector<std::string>& colours);
 
-// The cost of a lane layout as the notice and the dialog give it: "12 lane swaps, 3.4 m flushed".
-wxString lane_layout_cost_text(const LaneLayoutCost& cost);
+// The two lines of the notice and the dialog that say what the loaded and the suggested lane layout cost.
+wxString lane_layout_cost_lines(const LaneLayoutAdvice& advice);
 
 // Shows what a lane layout advice saves and the filaments it moves. Returns wxID_OK for Apply.
 class LaneLayoutDialog : public MsgDialog
