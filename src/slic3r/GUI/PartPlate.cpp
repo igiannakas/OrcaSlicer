@@ -32,6 +32,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -3536,15 +3537,18 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     if (extruder_count == 0)
         return result;
 
-    const std::vector<int> configured_map = get_real_filament_maps(g_config);
+    std::vector<int> configured_map = get_real_filament_maps(g_config);
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
     // Reads the selected printer, since a print has the previous printer's settings until its next apply().
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     const bool assigns_tools = preset_bundle != nullptr &&
-        filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, preset_bundle->is_bbl_vendor(),
+        filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config,
+                                   Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles(),
                                    m_plater != nullptr && m_plater->get_partplate_list().get_current_fff_print().takes_filament_mapping());
     const bool automatic = is_auto_filament_map_mode(map_mode);
-    const bool automatic_map_resolved = !automatic || !get_filament_maps().empty();
+    // The printer's lanes fix the toolhead of their filaments, whatever the project's map says.
+    const bool lanes_fix_map = preset_bundle != nullptr && apply_lane_feeds(preset_bundle->printers.get_edited_preset().config, configured_map);
+    const bool automatic_map_resolved = lanes_fix_map || !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
         const int extruder_id = bed_exclusion_extruder_for_filament(
             filament_id, configured_map, map_mode, assigns_tools, automatic_map_resolved, extruder_count);

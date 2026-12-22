@@ -51,8 +51,10 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
@@ -113,6 +115,49 @@ protected:
     }
 };
 
+class LaneDataAgent : public MoonrakerPrinterAgent
+{
+public:
+    using MoonrakerPrinterAgent::AmsTrayData;
+    using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
+
+    std::vector<AmsTrayData> lanes;
+    int                      max_lane_index = -1;
+
+    // Reads the entries of the lane_data database item.
+    bool read_lanes(const nlohmann::json& entries)
+    {
+        // The preset of a PLA lane that names none.
+        PresetBundle bundle;
+        DynamicPrintConfig config = bundle.filaments.default_preset().config;
+        config.set_key_value("filament_type", new ConfigOptionStrings({"PLA"}));
+        Preset& pla       = bundle.filaments.load_preset("", "Test PLA", config, false);
+        pla.filament_id   = "TEST-PLA";
+        pla.is_system     = true;
+        pla.is_visible    = true;
+        pla.is_compatible = true;
+
+        const bool has_lanes = parse_lane_data({{"result", {{"namespace", "lane_data"}, {"key", nullptr}, {"value", entries}}}}, &bundle.filaments,
+                                               lanes, max_lane_index);
+        store_lane_extruders(lanes);
+        return has_lanes;
+    }
+    // The printer setting the sync writes for a printer with this many toolheads.
+    std::string lane_feeds(int toolhead_count) const { return lane_feeds_text(material_units(), toolhead_count); }
+};
+
+// A loaded lane as AFC writes it, without the fields the agent does not read.
+nlohmann::json afc_lane(const nlohmann::json& lane, const nlohmann::json& extruder_index, const std::string& material = "PLA")
+{
+    return {{"color", material.empty() ? "" : "#000000"},
+            {"material", material},
+            {"filament_id", ""},
+            {"bed_temp", 60},
+            {"nozzle_temp", 210},
+            {"lane", lane},
+            {"extruder_index", extruder_index}};
+}
+
 // Connects without the app's printer preset, and counts the device info queries that have returned.
 class ConnectAgent : public MoonrakerPrinterAgent
 {
@@ -149,6 +194,7 @@ class StreamAgent : public ConnectAgent
 {
 public:
     using ConnectAgent::ConnectAgent;
+    using MoonrakerPrinterAgent::reports_filament_level;
     using MoonrakerPrinterAgent::start_status_stream;
     using MoonrakerPrinterAgent::stop_status_stream;
     using MoonrakerPrinterAgent::ws_timings;
@@ -937,6 +983,28 @@ TEST_CASE("Status reports tell the send dialog whether the gcodes storage has fr
     CHECK(f.stops_within(3s));
 }
 
+TEST_CASE("Status reports keep the filament level display on once a slot reported a level", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const bool reports_level = GENERATE(false, true);
+    CAPTURE(reports_level);
+
+    std::promise<std::string> first_report;
+    std::once_flag reported;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.reports_filament_level.store(reports_level);
+    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        std::call_once(reported, [&] { first_report.set_value(payload); });
+    });
+    f.start();
+
+    auto report = first_report.get_future();
+    REQUIRE(report.wait_for(5s) == std::future_status::ready);
+    const nlohmann::json print = nlohmann::json::parse(report.get()).at("print");
+    // MachineObject sets the display from home_flag bit 7 on every report, so a clear bit hides the levels.
+    CHECK((((print.at("home_flag").get<int>() >> 7) & 0x1) == 1) == reports_level);
+    CHECK(f.stops_within(3s));
+}
+
 TEST_CASE("The status stream keeps re-reading the printer's free space", "[MoonrakerPrinterAgent][StatusStream]")
 {
     std::mutex mutex;
@@ -1374,6 +1442,88 @@ TEST_CASE("Moonraker reconnects a saved printer with its own model while another
     CHECK(agent.fetch_count == 0);
 }
 
+TEST_CASE("AFC's lanes are read with their filament and the toolhead each one feeds", "[MoonrakerPrinterAgent][LaneData]")
+{
+    // As a Snapmaker U1 with five lanes on four toolheads answers.
+    const nlohmann::json entries = nlohmann::json::parse(R"({
+        "T0": {"color": "#000000", "colors": ["#000000"], "color_mode": "solid", "material": "PLA", "vendor_name": "Bambu Labs Matte PLA",
+               "name": "Matte Black", "filament_id": "", "bed_temp": 60, "nozzle_temp": 210, "scan_time": "", "td": "", "lane": "0",
+               "extruder_index": 0, "spool_id": 61, "weight": 901.57, "initial_weight": 1000.0},
+        "T1": {"color": "#FFFFFF", "colors": ["#FFFFFF"], "color_mode": "solid", "material": "PETG", "vendor_name": "", "name": "",
+               "filament_id": "GFG99", "bed_temp": 80, "nozzle_temp": 240, "scan_time": "", "td": "", "lane": "1",
+               "extruder_index": 0, "spool_id": 62, "weight": 500.0, "initial_weight": 1000.0},
+        "T2": {"material": "PLA", "lane": "2", "extruder_index": 1},
+        "T3": {"material": "PLA", "lane": "3", "extruder_index": 2},
+        "T4": {"material": "PLA", "lane": "4", "extruder_index": 3}})");
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes(entries));
+
+    REQUIRE(agent.lanes.size() == 5);
+    CHECK(agent.max_lane_index == 4);
+    CHECK(agent.lanes[0].has_filament);
+    CHECK(agent.lanes[0].tray_type == "PLA");
+    CHECK(agent.lanes[0].tray_color == "#000000");
+    CHECK(agent.lanes[0].tray_info_idx == "TEST-PLA");
+    CHECK(agent.lanes[0].bed_temp == 60);
+    CHECK(agent.lanes[0].nozzle_temp == 210);
+    CHECK(agent.lanes[1].tray_info_idx == "GFG99");
+    CHECK(agent.lane_feeds(4) == "1,1,2,3,4");
+}
+
+TEST_CASE("AFC's lane and extruder numbers are read as strings and as numbers", "[MoonrakerPrinterAgent][LaneData]")
+{
+    const bool lane_as_string     = GENERATE(true, false);
+    const bool extruder_as_string = GENERATE(true, false);
+    CAPTURE(lane_as_string, extruder_as_string);
+    const auto number = [](int value, bool as_string) { return as_string ? nlohmann::json(std::to_string(value)) : nlohmann::json(value); };
+
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"T0", afc_lane(number(0, lane_as_string), number(1, extruder_as_string))},
+                              {"T1", afc_lane(number(1, lane_as_string), number(0, extruder_as_string))}}));
+    CHECK(agent.lane_feeds(2) == "2,1");
+}
+
+TEST_CASE("Lanes whose toolhead AFC does not tell give no toolhead list", "[MoonrakerPrinterAgent][LaneData]")
+{
+    nlohmann::json older_lane = afc_lane("1", 1);
+    older_lane.erase("extruder_index");
+    const auto [entries, lane_feeds] = GENERATE_COPY(table<nlohmann::json, std::vector<int>>({
+        {{{"T0", afc_lane("0", 0)}, {"T1", older_lane}}, {0, -1}},
+        // No entry for lane 1.
+        {{{"T0", afc_lane("0", 0)}, {"T2", afc_lane("2", 1)}}, {0, -1, 1}},
+    }));
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes(entries));
+    REQUIRE(agent.material_units().size() == 1);
+    CHECK(agent.material_units().front().lane_feeds == lane_feeds);
+    CHECK(agent.lane_feeds(4).empty());
+}
+
+TEST_CASE("A lane on an extruder the printer preset does not have gives no toolhead list", "[MoonrakerPrinterAgent][LaneData]")
+{
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"T0", afc_lane("0", 0)}, {"T1", afc_lane("1", 4)}}));
+    CHECK(agent.lane_feeds(5) == "1,5");
+    CHECK(agent.lane_feeds(4).empty());
+}
+
+TEST_CASE("An empty AFC lane keeps its toolhead", "[MoonrakerPrinterAgent][LaneData]")
+{
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"T0", afc_lane("0", 0)}, {"T1", afc_lane("1", 1, "")}}));
+    REQUIRE(agent.lanes.size() == 2);
+    CHECK(agent.lanes[0].has_filament);
+    CHECK_FALSE(agent.lanes[1].has_filament);
+    CHECK(agent.lane_feeds(2) == "1,2");
+}
+
+TEST_CASE("Lanes keyed by name are numbered by their tool", "[MoonrakerPrinterAgent][LaneData]")
+{
+    LaneDataAgent agent("");
+    REQUIRE(agent.read_lanes({{"lane1", afc_lane("1", 1)}, {"lane2", afc_lane("0", 0)}}));
+    CHECK(agent.lane_feeds(2) == "1,2");
+}
+
 TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
 {
     CrealityPrintAgent   creality("");
@@ -1387,6 +1537,19 @@ TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", 
     // Its status only exists once the agent asks for it.
     CHECK(creality.needs_status_pull_before_ready());
     CHECK_FALSE(moonraker.needs_status_pull_before_ready());
+}
+
+TEST_CASE("A Creality CFS is shown under its own name", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent creality("");
+    CHECK(creality.ams_unit_name(0) == "CFS 1");
+    CHECK(creality.ams_unit_name(1) == "CFS 2");
+
+    // An agent that has found no box it can command hides the slot refresh button, which would
+    // only answer "not supported".
+    CHECK(creality.command_ams_refresh_rfid("dev", 0, 0, 1, true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK_FALSE(creality.supports_ams_slot_refresh());
+    CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
 }
 
 TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")

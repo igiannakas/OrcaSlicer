@@ -85,6 +85,7 @@ public:
     bool            is_slot_placeholder = false;  // Orca: True for empty tray slots from pull-mode agents
     int             hold_count = 0;
     int             remain = 0;         // filament remain: 0 ~ 100
+    bool            is_remain_measured = false; // Orca: the agent vouches for `remain` whatever the spool's tag
 
 public:
     // operators
@@ -102,6 +103,9 @@ public:
     // getter
     bool is_tray_info_ready() const;
     bool is_unset_third_filament() const;
+    // Whether `remain` is a real reading. A Bambu printer only estimates it for a spool whose RFID
+    // tag gives the spool's weight; any other spool needs an agent that declares its level measured.
+    bool is_remain_known() const;
 
     wxColour    get_color()  const { return decode_color(color); };
 
@@ -262,7 +266,13 @@ public:
     int   GetHumidityLevel() const { return m_humidity_level; }
     int   GetHumidityPercent() const { return m_humidity_percent; }
 
-    bool  SupportDrying() const { return m_ams_type == DevAmsType::N3F || m_ams_type == DevAmsType::N3S; }
+    bool  SupportDrying() const { // Studio DevAms::SupportDrying - a rack AMS dries when one of its zones can
+        if (m_ams_type == DevAmsType::N3F || m_ams_type == DevAmsType::N3S) return true;
+        if (m_ams_type == DevAmsType::ZMULTI_A || m_ams_type == DevAmsType::ZMULTI_B) {
+            for (const auto& kv : m_zones) { if (kv.second.SupportDrying()) return true; }
+        }
+        return false;
+    }
     int   GetLeftDryTime() const { return m_left_dry_time; }
 
     // remote drying control
@@ -415,7 +425,8 @@ public:
     int  CtrlAmsReset() const;
 
     // crtl
-    int  CtrlAmsStartDryingHour(int ams_id, std::string filament_type, int tag_temp, int tag_duration_hour, bool rotate_tray, int cooling_temp, bool close_power_conflict = false) const;
+    int  CtrlAmsStartDryingHour(int ams_id, std::string filament_type, int tag_temp, int tag_duration_hour, bool rotate_tray, int cooling_temp, bool close_power_conflict = false,
+                                std::optional<int> zone_id = std::nullopt) const; // zone_id (Studio DevDryer::FillCommandTarget)
     int  CtrlAmsStopDrying(int ams_id) const;
 
 public:

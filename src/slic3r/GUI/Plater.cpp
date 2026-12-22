@@ -201,6 +201,10 @@
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "GLTexture.hpp"
+#include "Operations/PreferenceOps.hpp"
+
+#include <glad/gl.h>
 #include "I18N.hpp"
 #include "Lazy.hpp"
 #include "Shortcuts.hpp"
@@ -2393,7 +2397,7 @@ void Sidebar::priv::update_extruder_separator_icon(bool show, bool ready)
 }
 
 // The hotends installed in a printer's rack, as per-slot rack keys. Each hotend sits at the address
-// the printer reports (on the H3C 0 for the toolhead, 1..8 for the docks), as in Bambu Studio.
+// the printer reports (on the H3C its dock number minus one, also while it is on the toolhead), as in Bambu Studio.
 // Printers that report no address keep the rack nozzle id, and the toolhead's hotend takes the first
 // vacant position. Slots the printer reports no size for count as empty. Empty when the printer has
 // no rack.
@@ -3824,6 +3828,15 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
     (*combo)->clr_picker->SetLabel(wxString::Format("%d", filament_idx + 1));
     combo_and_btn_sizer->Add((*combo)->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
     combo_and_btn_sizer->Add(*combo, 1, wxALL | wxEXPAND, FromDIP(2))->SetMinSize({-1, 30 * wxGetApp().em_unit() / 10}); // ORCA ensure height matches with PlaterPresetComboBox
+
+    // Filament left in the synced slot. Hidden until a sync reports a level, so the row keeps its
+    // width for every printer that does not measure one.
+    auto remain_label = new Label(p->m_panel_filament_content, Label::Body_12);
+    remain_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
+    remain_label->SetToolTip(_L("Filament left in this slot, as measured by the printer"));
+    remain_label->Hide();
+    (*combo)->remain_label = remain_label;
+    combo_and_btn_sizer->Add(remain_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2));
 
     /* BBS hide del_btn
     ScalableButton* del_btn = new ScalableButton(p->m_panel_filament_content, wxID_ANY, "delete_filament");
@@ -5898,6 +5911,14 @@ void Sidebar::on_filaments_delete(size_t filament_id)
             auto      sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
             sizer_filaments->Remove(last / 2);
 
+            // The last selector goes and the presets move up, so their sync badges and the slots they
+            // were synced from move with them.
+            for (size_t idx = filament_id; idx + 1 < p->combos_filament.size(); ++idx) {
+                const PlaterPresetComboBox *next = p->combos_filament[idx + 1];
+                p->combos_filament[idx]->set_sync_badge(next->has_sync_badge());
+                p->combos_filament[idx]->set_synced_slot(next->synced_slot());
+            }
+
             PlaterPresetComboBox* to_delete_combox = p->combos_filament[filament_id];
             (*p->combos_filament[last]).Destroy();
             p->combos_filament.pop_back();
@@ -5922,6 +5943,7 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         for (size_t idx = filament_id ; idx < p->combos_filament.size(); ++idx) {
             p->combos_filament[idx]->update();
         }
+        update_filament_levels();
     }
 
     update_filaments_area_height(); // ORCA
@@ -6183,6 +6205,7 @@ void Sidebar::reorder_filaments(const std::vector<int>& new_slot_of)
     plater.on_config_change(bundle.full_config());
     plater.restart_undo_history(_u8L("Reorder Filaments"));
     plater.update_project_dirty_from_presets();
+    set_flushing_volume_warning(is_flush_config_modified());
     plater.update();
 }
 
@@ -6455,6 +6478,29 @@ void Sidebar::get_small_btn_sync_pos_size(wxPoint &pt, wxSize &size) {
     pt   = ams_btn->GetScreenPosition();
 }
 
+void Sidebar::update_filament_levels()
+{
+    // The levels stay out of filament_ams_list, whose change resets the sync state of every filament.
+    // They are read from the printer the slots were synced from, and only where its agent measured them:
+    // a Bambu RFID spool's estimate is left to the AMS views.
+    DeviceManager       *devices = wxGetApp().getDeviceManager();
+    const MachineObject *obj     = devices != nullptr ? devices->get_selected_machine() : nullptr;
+    if (obj != nullptr && obj->get_dev_id() != p->ams_list_device)
+        obj = nullptr;
+    const auto &slots = wxGetApp().preset_bundle->filament_ams_list;
+    for (PlaterPresetComboBox *combo : p->combos_filament) {
+        int        level = -1;
+        const auto slot  = slots.find(combo->synced_slot());
+        if (obj != nullptr && slot != slots.end() && obj->GetFilaSystem()->IsDetectRemainEnabled()) {
+            const DevAmsTray *tray = obj->GetFilaSystem()->GetAmsTray(slot->second.opt_string("ams_id", 0u),
+                                                                      slot->second.opt_string("slot_id", 0u));
+            if (tray != nullptr && tray->is_remain_measured && tray->is_remain_known())
+                level = tray->remain;
+        }
+        combo->set_remain(level);
+    }
+}
+
 void Sidebar::load_ams_list(MachineObject* obj)
 {
     std::map<int, DynamicPrintConfig> filament_ams_list;
@@ -6494,11 +6540,14 @@ void Sidebar::load_ams_list(MachineObject* obj)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": %1% items") % filament_ams_list.size();
     if (wxGetApp().preset_bundle->filament_ams_list == filament_ams_list && !device_change)
     {
+        update_filament_levels();
         return;
     }
     wxGetApp().preset_bundle->filament_ams_list = filament_ams_list;
 
+    std::vector<int> synced_slots;
     for (auto c : p->combos_filament){
+        synced_slots.push_back(c->synced_slot());
         c->set_sync_badge(false);
         c->update();
     }
@@ -6517,11 +6566,16 @@ void Sidebar::load_ams_list(MachineObject* obj)
                 break;
             }
             const auto *filament_changed = dynamic_cast<const ConfigOptionBool *>(tray.option("filament_changed"));
-            p->combos_filament[combo_index]->set_sync_badge(
-                has_filament && !is_placeholder && filament_changed != nullptr && filament_changed->value);
+            const bool show_badge = has_filament && !is_placeholder && filament_changed != nullptr && filament_changed->value;
+            p->combos_filament[combo_index]->set_sync_badge(show_badge);
+            // "filament_changed" survives above only in a slot that still holds the filament it was synced with.
+            const auto synced = filament_ams_list.find(synced_slots[combo_index]);
+            if (show_badge && synced != filament_ams_list.end() && synced->second.has("filament_changed"))
+                p->combos_filament[combo_index]->set_synced_slot(synced->first);
             ++combo_index;
         }
     }
+    update_filament_levels();
 
     p->combo_printer->update();
 }
@@ -6535,7 +6589,8 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     if (obj) {
         GUI::wxGetApp().sidebar().load_ams_list(obj);
         // Before the sync dialog: the slots' toolheads are known even when the dialog is cancelled.
-        update_lane_feeds_from_printer();
+        if (p->plater->is_same_printer_for_connected_and_selected(/*popup_warning=*/false))
+            update_lane_feeds_from_printer();
     }
     if (std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt)) {
         // The warning that says why, with its way to the Device page. With no printer there is none.
@@ -6617,12 +6672,13 @@ void Sidebar::update_lane_feeds_from_printer()
     if (printer_tab == nullptr || agent == nullptr)
         return;
 
-    DynamicPrintConfig printer_config  = preset_bundle.printers.get_edited_preset().config;
-    const auto        *nozzle_diameter = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (nozzle_diameter == nullptr || nozzle_diameter->size() < 2 || printer_config.opt_bool("single_extruder_multi_material") ||
-        !printer_config.has("lane_feeds"))
+    DynamicPrintConfig printer_config = preset_bundle.printers.get_edited_preset().config;
+    PrintConfig        print_config;
+    print_config.apply(printer_config, true);
+    const int toolhead_count = int(print_config.nozzle_diameter.size());
+    // The printer reports no positions, which is all the lanes of a single toolhead with a nozzle rack could list.
+    if (toolhead_count < 2 || !reads_lane_feeds(print_config, nullptr))
         return;
-    const int toolhead_count = int(nozzle_diameter->size());
 
     const std::string reported = lane_feeds_text(agent->material_units(), toolhead_count);
     if (reported.empty())
@@ -6630,7 +6686,7 @@ void Sidebar::update_lane_feeds_from_printer()
 
     const std::vector<int> reported_toolheads = parse_lane_feeds(reported, toolhead_count);
     const std::string      current            = boost::algorithm::trim_copy(printer_config.opt_string("lane_feeds"));
-    if (parse_lane_feeds(current, toolhead_count) == reported_toolheads)
+    if (configured_lane_feeds(printer_config) == reported_toolheads)
         return;
 
     // A printer with one lane per toolhead needs no list.
@@ -6640,11 +6696,14 @@ void Sidebar::update_lane_feeds_from_printer()
         return;
 
     if (!current.empty()) {
-        const wxString printer_list = wanted.empty() ? _L("no shared toolhead") : from_u8(wanted);
-        MessageDialog  dlg(this,
+        const wxString question = wanted.empty() ?
+            // TRN %1% is the list in the printer settings of the toolhead each lane feeds, like "1,1,2,3,4".
+            format_wxstr(_L("The printer reports that no toolhead is fed by several lanes.\nPrinter settings: %1%\n"
+                            "Clear the list in the printer settings?"), from_u8(current)) :
+            // TRN %1% and %2% are lists of the toolhead each lane feeds, like "1,1,2,3,4".
             format_wxstr(_L("The printer reports a different toolhead for some lanes.\nPrinter: %1%\nPrinter settings: %2%\n"
-                            "Use the list from the printer?"), printer_list, from_u8(current)),
-            _L("Toolhead each lane feeds"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+                            "Use the list from the printer?"), from_u8(wanted), from_u8(current));
+        MessageDialog dlg(this, question, _L("Toolhead each lane feeds"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
         if (dlg.ShowModal() != wxID_YES)
             return;
     }
@@ -6657,6 +6716,7 @@ void Sidebar::update_lane_feeds_from_printer()
 
     if (current.empty())
         p->plater->get_notification_manager()->push_notification(
+            // TRN "Toolhead each lane feeds" is a printer setting, %1% its new value, like "1,1,2,3,4".
             into_u8(format_wxstr(_L("Toolhead each lane feeds was read from the printer: %1%"), from_u8(wanted))));
 }
 
@@ -6764,6 +6824,13 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
         c->SetToolTip(tip);
         c->set_sync_badge(true);
     };
+    // The filament_ams_list key of the slot a mapped filament was synced from, or -1.
+    auto ams_list_slot = [](const AMSMapInfo &info) {
+        for (const auto &entry : wxGetApp().preset_bundle->filament_ams_list)
+            if (entry.second.opt_string("ams_id", 0u) == info.ams_id && entry.second.opt_string("slot_id", 0u) == info.slot_id)
+                return entry.first;
+        return -1;
+    };
     { // badge ams filament
         clear_combos_filament_badge();
         if (direct_sync) {
@@ -6786,6 +6853,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
                     p->combos_filament[combo_index]->set_sync_badge(false);
                 } else {
                     badge_combox_filament(p->combos_filament[combo_index]);
+                    p->combos_filament[combo_index]->set_synced_slot(entry.first);
                 }
                 ++combo_index;
             }
@@ -6804,12 +6872,15 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
             }
         };
         std::vector<bool> sync_ams_badges;
+        std::vector<int>  synced_slots;
         for (auto iter : sync_maps) {
             sync_ams_badges.push_back(false);
+            synced_slots.push_back(-1);
             if (iter.second.ams_id == "" || iter.second.slot_id == "") {
                 continue;
             }
             sync_ams_badges.back() = true;
+            synced_slots.back()    = ams_list_slot(iter.second);
         }
 
         for (size_t i = 0; i < merge_info.merges.size(); i++) {
@@ -6822,6 +6893,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
                     continue;
                 cur.erase(cur.begin() + j);
                 sync_ams_badges.erase(sync_ams_badges.begin() + last_index);
+                synced_slots.erase(synced_slots.begin() + last_index);
                 reduce_index(merge_info, last_index);
             }
         }
@@ -6830,6 +6902,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
                 if (i < p->combos_filament.size()) {
                     auto &c = p->combos_filament[i];
                     badge_combox_filament(c);
+                    c->set_synced_slot(synced_slots[i]);
                 } else {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "check error: p->combos_filament array out of bound";
                 }
@@ -6844,9 +6917,11 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
             if (temp_index < p->combos_filament.size() && temp_index >= 0) {
                 auto &c        = p->combos_filament[temp_index];
                 badge_combox_filament(c);
+                c->set_synced_slot(ams_list_slot(iter.second));
             }
         }
     }
+    update_filament_levels();
     return applied;
 }
 
@@ -7307,24 +7382,29 @@ void Sidebar::auto_calc_flushing_volumes(const int filament_idx, const int extru
     p->plater->update();
 }
 
-bool Sidebar::auto_calc_flushing_volumes_between_toolheads(DynamicPrintConfig &project_config)
+bool Sidebar::auto_calc_unseen_flushing_volumes(DynamicPrintConfig &project_config)
 {
-    const PresetBundle    &preset_bundle = *wxGetApp().preset_bundle;
-    const std::vector<int> toolheads     = configured_lane_feeds(preset_bundle.printers.get_edited_preset().config);
-    auto                  *matrix        = project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
-    const size_t           slots         = preset_bundle.filament_presets.size();
-    const size_t           blocks        = size_t(preset_bundle.get_printer_extruder_count());
-    if (toolheads.empty() || matrix == nullptr || matrix->values.size() != blocks * slots * slots)
+    const PresetBundle                      &preset_bundle = *wxGetApp().preset_bundle;
+    const std::vector<size_t>                physical      = preset_bundle.physical_filament_config_indices();
+    const std::map<int, std::vector<size_t>> shown_tables  = flush_tables_of_toolheads(preset_bundle.printers.get_edited_preset().config, physical);
+    auto                                    *matrix        = project_config.option<ConfigOptionFloats>("flush_volumes_matrix");
+    const size_t                             slots         = preset_bundle.filament_presets.size();
+    const size_t                             blocks        = size_t(preset_bundle.get_printer_extruder_count());
+    if (shown_tables.empty() || matrix == nullptr || matrix->values.size() != blocks * slots * slots)
         return false;
 
-    const std::vector<size_t> physical    = preset_bundle.physical_filament_config_indices();
-    const DynamicPrintConfig  full_config = preset_bundle.full_config();
-    bool                      changed     = false;
+    const DynamicPrintConfig full_config = preset_bundle.full_config();
+    bool                     changed     = false;
     for (size_t block = 0; block < blocks; ++block) {
-        const WipingDialog::VolumeMatrix automatic = WipingDialog::CalcFlushingVolumes(int(block), full_config);
+        const WipingDialog::VolumeMatrix automatic   = WipingDialog::CalcFlushingVolumes(int(block), full_config);
+        const auto                       shown_table = shown_tables.find(int(block) + 1);
+        const auto                       is_shown    = [&](size_t filament) {
+            return shown_table != shown_tables.end() &&
+                   std::find(shown_table->second.begin(), shown_table->second.end(), filament) != shown_table->second.end();
+        };
         for (size_t from = 0; from < physical.size(); ++from)
             for (size_t to = 0; to < physical.size(); ++to) {
-                if (from == to || filaments_share_a_toolhead(toolheads, physical[from], physical[to]))
+                if (from == to || (is_shown(physical[from]) && is_shown(physical[to])))
                     continue;
                 double &volume = matrix->values[(block * slots + physical[from]) * slots + physical[to]];
                 if (volume != automatic[from][to]) {
@@ -7613,9 +7693,11 @@ struct Plater::priv
     //BBS: add popup object table logic
     //ObjectTableDialog* m_popup_table{ nullptr };
 
-#if ENABLE_ENVIRONMENT_MAP
-    GLTexture environment_texture;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
+    GLTexture   realistic_env_map;
+    std::string realistic_env_map_setting; // the stored choice the texture was last resolved for
+    std::string realistic_env_map_file;    // the path of the file realistic_env_map holds, or failed to load
+    bool        realistic_env_map_failed{false};
     Mouse3DController mouse3d_controller;
     View3D* view3D;
     // BBS
@@ -12134,7 +12216,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         return_state |= UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE;
     // Orca: refresh the flush volumes the lane layout advice reads, without marking the project modified.
     if (printer_technology == ptFFF)
-        dirty_state.derive_project_config(&Sidebar::auto_calc_flushing_volumes_between_toolheads);
+        dirty_state.derive_project_config(&Sidebar::auto_calc_unseen_flushing_volumes);
     // Update the "out of print bed" state of ModelInstances.
     update_print_volume_state();
     // Apply new config to the possibly running background task.
@@ -13748,8 +13830,12 @@ void Plater::priv::filament_preset_picked(int idx, const std::string& preset_nam
     if (was_support != is_support_filament(idx) && wxGetApp().app_config->get("auto_calculate_flush") == "all") {
         sidebar->auto_calc_flushing_volumes(idx);
     }
-    if (combo != nullptr && item >= 0)
-        combo->set_sync_badge(combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS);
+    if (combo != nullptr && item >= 0) {
+        const bool from_ams = combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS;
+        combo->set_sync_badge(from_ams);
+        combo->set_synced_slot(from_ams ? combo->selected_ams_filament() : -1);
+        sidebar->update_filament_levels();
+    }
     q->on_filament_change(idx);
 
     if (sidebar->is_multifilament()) {
@@ -14093,20 +14179,21 @@ void Plater::priv::show_lane_layout_advice()
     if (!advice || !advice->moves_filaments())
         return;
 
-    wxString moves;
-    for (size_t filament = 0; filament < advice->lane_of_filament.size(); ++filament) {
-        if (advice->lane_of_filament[filament] == int(filament))
-            continue;
-        if (!moves.empty())
-            moves += ", ";
-        // TRN Part of the lane layout advice. %1% is a filament number, %2% a lane number.
-        moves += format_wxstr(_L("filament %1% in lane %2%"), filament + 1, advice->lane_of_filament[filament] + 1);
+    if (advice->nozzle_sizes_differ) {
+        notification_manager->push_notification(NotificationType::LaneLayoutAdvice,
+            NotificationManager::NotificationLevel::RegularNotificationLevel,
+            _u8L("A different lane layout would flush less, but none is suggested because the toolheads have different nozzle sizes."));
+        return;
     }
-    // TRN %1% and %3% are like "12 lane swaps, 3.4 m flushed", %2% a list like "filament 2 in lane 4, filament 4 in lane 2".
-    const wxString text = format_wxstr(_L("Loading the lanes differently would flush less on this plate.\n"
-                                          "Now: %1%.\n"
-                                          "With %2%: %3%."),
-                                       lane_layout_cost_text(advice->current), moves, lane_layout_cost_text(advice->best));
+
+    std::string moves;
+    for (size_t filament = 0; filament < advice->lane_of_filament.size(); ++filament)
+        if (advice->lane_of_filament[filament] != int(filament))
+            moves += (moves.empty() ? "" : ", ") + std::to_string(filament + 1) + " -> " + std::to_string(advice->lane_of_filament[filament] + 1);
+
+    wxString text = _L("Loading the lanes differently would flush less on this plate.") + "\n" + lane_layout_cost_lines(*advice);
+    // TRN %1% lists the filaments to move, each as its number and the number of its new lane, like "2 -> 4, 4 -> 2".
+    text += "\n" + format_wxstr(_L("Filament -> lane: %1%"), moves);
     // Only an advice Apply can carry out gets the link to the Reorder filaments dialog.
     const std::string review = Ops::advised_filament_order(*advice) ? _u8L("Review") : std::string();
     notification_manager->push_lane_layout_advice_notification(into_u8(text), review, [this](wxEvtHandler*) {
@@ -25380,18 +25467,53 @@ void Plater::update_filament_volume_map(int extruder_id, int volume_type)
     }
 }
 
-#if ENABLE_ENVIRONMENT_MAP
-void Plater::init_environment_texture()
+unsigned int Plater::get_realistic_env_map_id()
 {
-    if (p->environment_texture.get_id() == 0)
-        p->environment_texture.load_from_file(resources_dir() + "/images/Pmetal_001.png", false, GLTexture::SingleThreaded, false);
+    // Loaded on first use and again once another map is picked, with the GL context current. A failed load is not
+    // retried every frame, but is once the choice changes. Disabling it is such a change, which frees the texture.
+    const std::string setting = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+    const bool        changed = setting != p->realistic_env_map_setting;
+    if (changed) {
+        p->realistic_env_map.reset();
+        p->realistic_env_map_setting = setting;
+        p->realistic_env_map_failed  = false;
+    }
+    if (setting == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED)
+        return 0;
+    if (changed) {
+        // A map no longer there is shown as the first one by the Preferences dialog, so that is the one drawn.
+        const std::vector<boost::filesystem::path> files = Ops::env_map_files();
+        auto file = std::find_if(files.begin(), files.end(),
+                                 [&setting](const boost::filesystem::path& f) { return f.filename().string() == setting; });
+        const bool missing = file == files.end();
+        if (missing)
+            file = files.begin();
+        p->realistic_env_map_file = file != files.end() ? file->string() : std::string();
+        if (missing)
+            BOOST_LOG_TRIVIAL(warning) << "The realistic view environment map \"" << setting << "\" is not in env_maps, drawing \""
+                                       << p->realistic_env_map_file << "\" instead";
+    }
+    if (p->realistic_env_map.get_id() == 0 && !p->realistic_env_map_failed) {
+        const std::string& file = p->realistic_env_map_file;
+        // A larger image is scaled down to this: the reflection is blurred, so it would only take video memory. The
+        // hardware's limit may be lower still; OpenGLManager's is a smaller one for the textures the app makes itself.
+        GLint max_size = 0;
+        glsafe(::glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size));
+        max_size = std::min(max_size, 4096);
+        if (file.empty() || !p->realistic_env_map.load_from_file(file, true, GLTexture::None, false, max_size)) {
+            p->realistic_env_map_failed = true;
+            BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map \"" << file << "\"";
+        } else {
+            // The longitude wraps around; the latitude stops at the poles, where repeating would blend the top row
+            // into the bottom one.
+            glsafe(::glBindTexture(GL_TEXTURE_2D, p->realistic_env_map.get_id()));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+        }
+    }
+    return p->realistic_env_map.get_id();
 }
-
-unsigned int Plater::get_environment_texture_id() const
-{
-    return p->environment_texture.get_id();
-}
-#endif // ENABLE_ENVIRONMENT_MAP
 
 const BuildVolume& Plater::build_volume() const
 {
