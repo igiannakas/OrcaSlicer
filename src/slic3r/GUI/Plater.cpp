@@ -4359,29 +4359,20 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
             return false;
         }
     }
+    // ORCA: the order of the bed temperatures in the filament settings; the enum order is kept for saved configs
+    static const BedType bed_types_in_display_order[] = {btSuperTack, btPC, btPCT, btEP, btPEI, btPTE};
+    static_assert(std::size(bed_types_in_display_order) == btCount - 1);
     const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
     p->combo_printer_bed->Clear();
     m_cur_combox_bed_types.clear();
-    if (pm &&bed_type_def && bed_type_def->enum_keys_map) {
-        int index = 0;
-        for (auto item : bed_type_def->enum_labels) {
-            index++;
-            bool find = std::find(pm->not_support_bed_types.begin(), pm->not_support_bed_types.end(), item) != pm->not_support_bed_types.end();
-            if (find) {
-                continue;
-            }
-            m_cur_combox_bed_types.emplace_back(BedType(index));//BedType //btPC =1
-            p->combo_printer_bed->AppendString(_L(item));
-        }
-    }
-    else {
+    if (!pm)
         m_cur_image_bed_type = "";
-        int index = 0;
-        for (auto item : bed_type_def->enum_labels) {
-            index++;
-            m_cur_combox_bed_types.emplace_back(BedType(index)); // BedType //btPC =1
-            p->combo_printer_bed->AppendString(_L(item));
-        }
+    for (BedType bed_type : bed_types_in_display_order) {
+        const std::string& label = bed_type_def->enum_labels[bed_type - 1];
+        if (pm && std::find(pm->not_support_bed_types.begin(), pm->not_support_bed_types.end(), label) != pm->not_support_bed_types.end())
+            continue;
+        m_cur_combox_bed_types.emplace_back(bed_type);
+        p->combo_printer_bed->AppendString(_L(label));
     }
     m_last_combo_bedtype_count = p->combo_printer_bed->GetCount();
     if (!is_sidebar_init) {
@@ -6684,14 +6675,16 @@ void Sidebar::update_lane_feeds_from_printer()
     if (reported.empty())
         return;
 
-    const std::vector<int> reported_toolheads = parse_lane_feeds(reported, toolhead_count);
-    const std::string      current            = boost::algorithm::trim_copy(printer_config.opt_string("lane_feeds"));
-    if (configured_lane_feeds(printer_config) == reported_toolheads)
+    const std::vector<int> reported_toolheads   = parse_lane_feeds(reported, toolhead_count);
+    const std::vector<int> configured_toolheads = configured_lane_feeds(printer_config);
+    const std::string      current              = boost::algorithm::trim_copy(printer_config.opt_string("lane_feeds"));
+    if (configured_toolheads == reported_toolheads)
         return;
 
-    // A printer with one lane per toolhead needs no list.
-    const bool toolhead_shared = std::set<int>(reported_toolheads.begin(), reported_toolheads.end()).size() < reported_toolheads.size();
-    const std::string wanted = toolhead_shared ? reported : std::string();
+    // A printer whose lane n feeds toolhead n needs no list.
+    std::vector<int> lane_numbers(reported_toolheads.size());
+    std::iota(lane_numbers.begin(), lane_numbers.end(), 1);
+    const std::string wanted = reported_toolheads == lane_numbers ? std::string() : reported;
     if (current.empty() && wanted.empty())
         return;
 
@@ -6710,9 +6703,9 @@ void Sidebar::update_lane_feeds_from_printer()
 
     printer_config.set_key_value("lane_feeds", new ConfigOptionString(wanted));
     printer_tab->load_config(printer_config);
-    show_SEMM_buttons();
-    // Print settings shown only for a shared toolhead follow the new list.
-    wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+    preset_bundle.update_flush_multipliers_on_lane_change(configured_toolheads);
+    // Buttons and print settings that depend on the lanes follow the new list, as after an edit by hand.
+    printer_tab->on_value_change("lane_feeds", wanted);
 
     if (current.empty())
         p->plater->get_notification_manager()->push_notification(
@@ -8327,7 +8320,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "extruder_clearance_radius",
         "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod",
 		"nozzle_height", "skirt_type", "skirt_loops", "skirt_speed","min_skirt_length", "skirt_distance", "skirt_start_angle",
-        "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_filament_id", "nozzle_diameter", "single_extruder_multi_material", "preferred_orientation",
+        "brim_width", "brim_object_gap", "brim_flow_ratio", "brim_use_efc_outline", "combine_brims", "brim_type", "brim_filament_id", "nozzle_diameter", "single_extruder_multi_material", "lane_feeds", "preferred_orientation",
         "enable_prime_tower", "wipe_tower_x", "wipe_tower_y", "prime_tower_width", "prime_tower_brim_width", "prime_tower_skip_points", "prime_tower_enable_framework",
         "prime_tower_infill_gap", "prime_volume",
         "extruder_colour", "filament_colour", "filament_type", "filament_is_support", "material_colour", "printable_height", "extruder_printable_height", "printer_model", "printer_technology",
@@ -13604,6 +13597,9 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
                     view3d_selection.add(real_idx, false);
                 }
             }
+            // ORCA A gizmo left open in the 3D view was not told of the selection just replaced, and is drawn next:
+            // a paint tool reads the selected instance, which is none if the assembly view selects nothing.
+            view3D->get_canvas3d()->update_gizmos_on_off_state();
         }
 
         view3D->get_canvas3d()->bind_event_handlers();
@@ -14196,6 +14192,9 @@ void Plater::priv::show_lane_layout_advice()
     text += "\n" + format_wxstr(_L("Filament -> lane: %1%"), moves);
     // Only an advice Apply can carry out gets the link to the Reorder filaments dialog.
     const std::string review = Ops::advised_filament_order(*advice) ? _u8L("Review") : std::string();
+    // Without the dialog, the printer has to follow the moved spools.
+    if (review.empty())
+        text += "\n" + _L("Remap the lanes on the printer to match and sync.");
     notification_manager->push_lane_layout_advice_notification(into_u8(text), review, [this](wxEvtHandler*) {
         // Out of the notification's render pass, as the dialog is modal.
         q->CallAfter([this] {

@@ -5765,6 +5765,12 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionFloat(0.1));
 
+    def = this->add("gcode_overhangs", coBool);
+    def->label = L("Overhang metadata");
+    def->tooltip = L("Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("gcode_comments", coBool);
     def->label = L("Verbose G-code");
     def->tooltip = L("Enable this to get a commented G-code file, with each line explained by a descriptive text.\n\n"
@@ -8130,7 +8136,7 @@ void PrintConfigDef::init_fff_params()
                      "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
                      "On a printer with several toolheads, filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
                      "Flushing volumes are then used when a toolhead changes filament. "
-                     "Leave empty when every toolhead has one lane.");
+                     "Leave empty when lane 1 feeds toolhead 1, lane 2 feeds toolhead 2 and so on.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));
 
@@ -12751,7 +12757,8 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
     resize(config.option<ConfigOptionBools>("filament_mixed_gradient_per_part", true));
 }
 
-void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id)
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id,
+                                 const ConfigBase *printer_config)
 {
     if (to_delete_filament_id == size_t(-1))
         to_delete_filament_id = num_filaments;
@@ -12767,8 +12774,10 @@ void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filament
         old_nozzle_nums         = 1;
         old_number_of_filaments = static_cast<size_t>(std::sqrt(static_cast<double>(old_matrix.size())) + EPSILON);
     }
-    if (multipliers.size() != nozzle_nums)
-        multipliers.resize(nozzle_nums, 1.);
+    if (multipliers.size() != nozzle_nums) {
+        const bool lanes_pick_toolheads = !configured_lane_feeds(printer_config != nullptr ? *printer_config : config).empty();
+        multipliers.resize(nozzle_nums, lanes_pick_toolheads && !multipliers.empty() ? multipliers.front() : 1.);
+    }
 
     // The total size alone is not enough: another filament/nozzle split can give the same count
     // (2 filaments x 4 nozzles and 4 x 1 are both 16 values), so the nozzle count must match too.

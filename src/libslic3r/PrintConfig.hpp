@@ -1163,7 +1163,10 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
 // filament and flush_multiplier to one per nozzle, keeping the cells the old layout had for the pairs and
 // nozzles it shares with the new one; a new cell is the sum of the pair's per-filament flush volumes.
 // to_delete_filament_id is the slot the old layout had and the new one lacks, or size_t(-1) for none.
-void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id = size_t(-1));
+// A new nozzle gets the flush multiplier 1, or the first nozzle's where lanes pick the toolheads of printer_config
+// (config when null).
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id = size_t(-1),
+                                 const ConfigBase *printer_config = nullptr);
 // Move the flush volumes of filament i to filament new_slot_of[i] (a permutation) in every nozzle block of
 // flush_volumes_matrix and in flush_volumes_vector. A matrix that is not whole blocks of
 // new_slot_of.size()^2 cells, or a vector shorter than two values per filament, is left as it is.
@@ -2368,6 +2371,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,                gcode_label_objects))
     ((ConfigOptionBool,                exclude_object))
     ((ConfigOptionFloat,               exclude_object_tolerance))
+    ((ConfigOptionBool,                gcode_overhangs))
     ((ConfigOptionFloats,             grab_length))
     ((ConfigOptionBool,                gcode_comments))
     ((ConfigOptionInt,                 slow_down_layers))

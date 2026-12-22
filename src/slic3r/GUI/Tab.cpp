@@ -2648,10 +2648,12 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         update_wiping_button_visibility();
 
 
-    // All three decide whether a toolhead is fed by several lanes.
-    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds") {
+    // All four decide whether a toolhead is fed by several lanes.
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds" || opt_key == "is_imex") {
         wxGetApp().sidebar().show_SEMM_buttons();
         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+        // update() only marks the lines to show, this shows or hides them on the open page.
+        wxGetApp().get_tab(Preset::TYPE_PRINT)->update_visibility();
     }
 
     if(opt_key == "purge_in_prime_tower")
@@ -3990,6 +3992,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("gcode_label_objects", "others_settings_g_code_output#label-objects");
         optgroup->append_single_option_line("exclude_object", "others_settings_g_code_output#exclude-objects");
         optgroup->append_single_option_line("exclude_object_tolerance", "others_settings_g_code_output#outline-tolerance");
+        optgroup->append_single_option_line("gcode_overhangs", "others_settings_g_code_output#overhang-metadata");
         Option option = optgroup->get_option("filename_format");
         // option.opt.full_width = true;
         option.opt.is_code = true;
@@ -5405,7 +5408,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("supertack_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Cool Plate"),
+        line = { L("Smooth Cool Plate"),
                  L("This is the bed temperature when the Cool Plate is installed. A value of 0 means the filament does not support printing on the Cool Plate.") };
         line.label_path = "material_temperatures#bed";
         line.append_option(optgroup->get_option("cool_plate_temp_initial_layer"));
@@ -5426,7 +5429,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("eng_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Smooth PEI Plate / High Temp Plate"),
+        line = { L("Smooth High Temp Plate"),
                  L("This is the bed temperature when the Smooth PEI Plate/High Temperature Plate is installed. A value of 0 means the filament does not support printing on the Smooth PEI Plate/High Temp Plate.") };
         line.label_path = "material_temperatures#bed";
         line.append_option(optgroup->get_option("hot_plate_temp_initial_layer"));
@@ -6612,6 +6615,10 @@ if (is_marlin_flavor)
             auto optgroup_sh = optgroup_wk.lock();
             if (!optgroup_sh)
                 return;
+
+            // The plater's config still has the lanes from before the edit.
+            if (opt_key == "lane_feeds" && !m_publish_host)
+                m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
 
             // optgroup->get_value() return int for def.type == coInt,
             // Thus, there should be boost::any_cast<int> !
@@ -8319,6 +8326,11 @@ bool Tab::select_preset(
 
         // check if there is something in the cache to move to the new selected preset
         apply_config_from_cache();
+
+        // The plater's config still has the lanes of the previous printer. Comes before update_selections(), so that the
+        // flush multipliers remembered for the new printer are used as they are.
+        if (printer_tab)
+            m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
 
         // Orca: update presets for the selected printer
         if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
