@@ -96,8 +96,9 @@ on any printer whose agent reports `takes_filament_mapping`, and on a printer wh
 each lane reaches one fixed tool. No map is sent to such a printer: its wiring carries the plan out, so the plan
 has to equal the wiring. `Print::apply()` therefore sets `filament_map` from the topology's `lane_feeds` unit for the
 filaments that have a lane, and the manual map mode, whatever mode the plate asks for (`apply_lane_feeds()`). The
-GUI's full config does the same before it picks the per-extruder values of each filament. The setting is saved with
-the printer and the project, so the GUI, the command line and an offline slice agree.
+GUI's full config, which is also what a project saves, sets the same `filament_map` before it picks the per-extruder
+values of each filament, and keeps the project's own map mode. The setting is saved with the printer and the project,
+so the GUI, the command line and an offline slice agree.
 
 `Print::filament_map_assigns_tools()` asks it for the print, and everything that needs the tool of a filament reads
 it: the automatic grouping route, the printable check after grouping, the filament ordering by tool, bed exclusion
@@ -148,12 +149,14 @@ toolheads are fed from several lanes. Then:
 - the change G-code gets the toolhead's flush volume in `flush_length` when the toolhead held another filament.
   `GCode::set_extruder()` already computes it per extruder from `filament_map`, so it follows the map;
 - the first use of a toolhead gets the largest flush volume from the other filaments `filament_map` puts on it,
-  because which of them it holds from before the print is unknown; firmware that tracks the loaded filament can
-  ignore it;
+  because which of them it holds from before the print is unknown; mixed slots and slots past the `lane_feeds` list
+  are never loaded and do not count, and firmware that tracks the loaded filament can ignore it;
 - ooze prevention is skipped for a change that stays on one toolhead, and filaments on one toolhead share its heater;
 - the Type2 tower only primes, as it does for every toolchanger;
 - with cyclic tool ordering, `toolchange_cyclic_reduce_purge` keeps only the order of the toolheads cyclic, and each
-  toolhead starts a layer with the filament it holds.
+  toolhead starts a layer with the filament it holds;
+- the lane layout advice (`lane_layout_advice()`) says which lane to load each filament in to flush least, over the
+  same lanes of `lane_feeds` that set `filament_map`.
 
 ## For printer agents
 

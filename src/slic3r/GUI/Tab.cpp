@@ -2644,17 +2644,12 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         }
     }
 
-    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds")
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" )
         update_wiping_button_visibility();
 
-    // The Flushing volumes button and the print settings follow whether a toolhead is shared by several filament slots.
-    if (opt_key == "lane_feeds") {
-        wxGetApp().sidebar().show_SEMM_buttons();
-        wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
-    }
 
-
-    if (opt_key == "single_extruder_multi_material"  ){
+    // All three decide whether a toolhead is fed by several lanes.
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds") {
         wxGetApp().sidebar().show_SEMM_buttons();
         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
     }

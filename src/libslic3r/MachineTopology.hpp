@@ -3,6 +3,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <string>
 #include <vector>
 
 namespace Slic3r {
@@ -126,20 +127,17 @@ bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_fil
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
-// The 1-based toolhead of each lane when the printer's lanes pick its tools, read from the config's topology so it
-// always agrees with lanes_pick_tools(). Empty otherwise.
+// The 1-based toolhead of each lane when the printer's lanes pick its tools, read from the config's topology, without a
+// printer report. Empty otherwise.
 std::vector<int> configured_lane_feeds(const ConfigBase &config);
-// Sets filament_map to configured_lane_feeds() (slots past the list keep their value) and selects the manual filament
-// map mode, because the lanes fix each filament's toolhead. Returns whether it did.
-bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map);
-// The same for the filament_map of config, sized to its filaments.
+// Sets filament_map to configured_lane_feeds() (slots past the list keep their value). Returns whether it did.
+bool apply_lane_feeds(const ConfigBase &config, std::vector<int> &filament_map);
+// The same for the filament_map of config, sized to its filaments. Also selects the manual filament map mode, because
+// the lanes fix each filament's toolhead.
 bool apply_lane_feeds(DynamicPrintConfig &config);
 
-// The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the
-// tool_count tools.
-std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count);
-
-// toolheads_of_lanes() as the lane_feeds text, for the units a printer reports.
+// The lane_feeds text for the units a printer reports: the toolhead (1-based) of each lane of the units in order. Empty
+// when a lane has no single tool among the tool_count tools.
 std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count);
 
 // The diameter and flow type of a nozzle.

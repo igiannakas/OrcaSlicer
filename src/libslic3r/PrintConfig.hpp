@@ -3040,8 +3040,7 @@ std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::v
 // is blank, has more than MAXIMUM_EXTRUDER_NUMBER entries, an entry is not an integer in 1..toolhead_count, or an entry
 // names a position.
 std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
-// Of the filaments filament_indices, the ones each 1-based toolhead of the parsed list feeds, for the
-// toolheads that feed more than one. Only such filaments are ever flushed into each other.
+// The filaments among filament_indices that each toolhead (1-based) prints, for toolheads that print more than one.
 std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
 
 } // namespace Slic3r

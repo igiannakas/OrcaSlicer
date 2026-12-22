@@ -8403,7 +8403,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L(
         "With cyclic ordering on a printer whose toolheads are fed from several lanes, the toolheads still print "
         "in the same order on every layer, but a toolhead that prints several of its filaments on a layer starts "
-        "with the one it already holds. This halves the lane swaps and the purge of that toolhead.\n"
+        "with the one it already holds. This saves one lane swap, and its purge, per layer on that toolhead.\n"
         "Its filaments then no longer print at the same point of every layer, which can show as banding on those "
         "filaments only."
     );

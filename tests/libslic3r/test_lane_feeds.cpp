@@ -114,7 +114,7 @@ TEST_CASE("parse_lane_feed_list takes its toolhead count from the positions", "[
     CHECK(parse_lane_feed_list("1,2", {1, 1}).size() == 2);
 }
 
-TEST_CASE("apply_lane_feeds writes the filament map and selects the manual mode", "[lane_feeds]")
+TEST_CASE("apply_lane_feeds writes the filament map and selects the manual mode", "[LaneFeeds]")
 {
     SECTION("slots past the end of the list keep their toolhead") {
         DynamicPrintConfig config = printer_config(4, "1,1,2,3,4");
@@ -141,12 +141,10 @@ TEST_CASE("apply_lane_feeds writes the filament map and selects the manual mode"
 
     SECTION("a filament map apart from the config, as the GUI's full config builds, gets the same wiring") {
         DynamicPrintConfig config = printer_config(4, "1,1,2,3,4");
-        config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
         std::vector<int> filament_map{ 4, 4, 4, 4, 1, 3 };
 
         REQUIRE(apply_lane_feeds(config, filament_map));
         CHECK(filament_map == std::vector<int>({ 1, 1, 2, 3, 4, 3 }));
-        CHECK(filament_map_mode(config) == int(fmmManual));
         // Fewer filaments than lanes take the first lanes.
         std::vector<int> short_map{ 4, 4 };
         REQUIRE(apply_lane_feeds(config, short_map));
@@ -154,14 +152,12 @@ TEST_CASE("apply_lane_feeds writes the filament map and selects the manual mode"
 
         std::vector<int> unwired_map{ 4, 3 };
         config = printer_config(4, "");
-        config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
         REQUIRE_FALSE(apply_lane_feeds(config, unwired_map));
         CHECK(unwired_map == std::vector<int>({ 4, 3 }));
-        CHECK(filament_map_mode(config) == int(fmmAutoForFlush));
     }
 }
 
-TEST_CASE("filaments_sharing_a_toolhead lists the filaments of each toolhead that has several", "[lane_feeds]")
+TEST_CASE("filaments_sharing_a_toolhead lists the filaments of each toolhead that has several", "[LaneFeeds]")
 {
     using FilamentsOfToolhead = std::map<int, std::vector<size_t>>;
 

@@ -329,6 +329,25 @@ bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool g
     return filament_map_assigns_tools(describe_printer_config(printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);
 }
 
+// The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the
+// tool_count tools.
+static std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
+{
+    std::vector<int> toolheads;
+    for (const MachineTopology::MaterialUnit &unit : material_units)
+        for (int lane = 0; lane < unit.lane_count; ++lane) {
+            int tool = -1;
+            if (!unit.lane_feeds.empty())
+                tool = size_t(lane) < unit.lane_feeds.size() ? unit.lane_feeds[size_t(lane)] : -1;
+            else if (unit.feeds.size() == 1)
+                tool = unit.feeds.front();
+            if (tool < 0 || tool >= tool_count)
+                return {};
+            toolheads.push_back(tool + 1);
+        }
+    return toolheads;
+}
+
 std::vector<int> configured_lane_feeds(const ConfigBase &config)
 {
     const auto *text = dynamic_cast<const ConfigOptionString*>(config.option("lane_feeds"));
@@ -352,10 +371,11 @@ bool apply_lane_feeds(DynamicPrintConfig &config)
     if (!apply_lane_feeds(config, filament_map))
         return false;
     config.option<ConfigOptionInts>("filament_map", true)->values = std::move(filament_map);
+    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
     return true;
 }
 
-bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map)
+bool apply_lane_feeds(const ConfigBase &config, std::vector<int> &filament_map)
 {
     const std::vector<int> toolheads = configured_lane_feeds(config);
     if (toolheads.empty())
@@ -363,25 +383,7 @@ bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map
 
     for (size_t slot = 0; slot < std::min(toolheads.size(), filament_map.size()); ++slot)
         filament_map[slot] = toolheads[slot];
-    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
     return true;
-}
-
-std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
-{
-    std::vector<int> toolheads;
-    for (const MachineTopology::MaterialUnit &unit : material_units)
-        for (int lane = 0; lane < unit.lane_count; ++lane) {
-            int tool = -1;
-            if (!unit.lane_feeds.empty())
-                tool = size_t(lane) < unit.lane_feeds.size() ? unit.lane_feeds[size_t(lane)] : -1;
-            else if (unit.feeds.size() == 1)
-                tool = unit.feeds.front();
-            if (tool < 0 || tool >= tool_count)
-                return {};
-            toolheads.push_back(tool + 1);
-        }
-    return toolheads;
 }
 
 std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)

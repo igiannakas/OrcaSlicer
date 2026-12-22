@@ -858,18 +858,6 @@ TEST_CASE("lane_feeds_text writes the units a printer reports as the lane_feeds 
     CHECK(lane_feeds_text({{4, {0, 1}, {}}}, 4).empty());
 }
 
-TEST_CASE("toolheads_of_lanes gives the 1-based toolhead of every lane", "[MachineTopology]")
-{
-    // The U1's lane_feeds comes back from the unit it describes.
-    const PrintConfig config = u1_lane_feeds_config();
-    CHECK(toolheads_of_lanes(describe(config).material_units, 4) == configured_lane_feeds(config));
-    CHECK(toolheads_of_lanes({lane_fed_unit({0, 0, 1, 2, 3})}, 4) == std::vector<int>{1, 1, 2, 3, 4});
-    // A unit without a tool per lane gives its one tool to each lane, and a unit behind a switch gives none.
-    CHECK(toolheads_of_lanes({{2, {1}, {}}}, 4) == std::vector<int>{2, 2});
-    CHECK(toolheads_of_lanes({{4, {0, 1}, {}}}, 4).empty());
-    CHECK(toolheads_of_lanes({}, 4).empty());
-}
-
 TEST_CASE("configured_lane_feeds gives each lane's toolhead only where the lanes pick the tools", "[MachineTopology]")
 {
     PrintConfig u1 = u1_lane_feeds_config();
