@@ -80,6 +80,11 @@ LaneLayoutDialog::LaneLayoutDialog(wxWindow* parent, const LaneLayoutAdvice& adv
              _L("Clicking Apply changes the filament order in the filaments list while preserving color painting. "
                 "Load the spools to match the new order in the filaments list before printing."),
              wxEXPAND)->Wrap(text_width);
+    content_sizer->AddSpacer(FromDIP(6)); // as between the filament rows
+    add_text(content_sizer,
+             _L("To keep the filament order instead, click Cancel, move the spools, "
+                "then remap the lanes on the printer to match and sync."),
+             wxEXPAND)->Wrap(text_width);
 
     SetButtonLabel(wxID_OK, _L("Apply"));
     SetButtonLabel(wxID_CANCEL, _L("Cancel"), true); // the safe choice gets the focus
