@@ -4065,6 +4065,13 @@ void MainFrame::init_menubar_as_editor()
             return wxGetApp().is_user_login() && !wxGetApp().app_config->get_stealth_mode();
         }, this);
 
+    append_menu_item(
+        top_menu, wxID_ANY, _L("Upload All Presets"), _L("Upload all presets of this computer and overwrite their copies in OrcaCloud"),
+        [](wxCommandEvent&) { wxGetApp().push_all_user_presets(); }, "", nullptr,
+        []() {
+            return wxGetApp().is_user_login() && !wxGetApp().app_config->get_stealth_mode();
+        }, this);
+
     top_menu->AppendSeparator();
     append_menu_item(
         top_menu, wxID_ANY, _L("Plugins") + "\t", "",
@@ -4112,6 +4119,13 @@ void MainFrame::init_menubar_as_editor()
                     into_u8(_L("Syncing presets from cloud\u2026")));
             wxGetApp().restart_sync_user_preset();
         }, "", nullptr,
+        []() {
+            return wxGetApp().is_user_login() && !wxGetApp().app_config->get_stealth_mode();
+        }, this);
+
+    append_menu_item(
+        fileMenu, wxID_ANY, _L("Upload All Presets"), _L("Upload all presets of this computer and overwrite their copies in OrcaCloud"),
+        [](wxCommandEvent&) { wxGetApp().push_all_user_presets(); }, "", nullptr,
         []() {
             return wxGetApp().is_user_login() && !wxGetApp().app_config->get_stealth_mode();
         }, this);

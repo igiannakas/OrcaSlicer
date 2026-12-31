@@ -717,6 +717,10 @@ public:
     // Resolve a cloud sync 409 by force-pushing the conflicting preset: clears the "hold"
     // state the conflict left behind and queues it to be re-uploaded with force=true.
     void            force_push_conflicting_preset(const std::string& setting_id);
+    // Upload every user preset of this computer, whatever its sync state, and overwrite the copies in OrcaCloud.
+    // Repairs copies that a lost or refused upload left out of date. Asks first and reports what was not uploaded.
+    void            push_all_user_presets();
+    void            report_presets_not_uploaded();
     void            on_stealth_mode_enter();
 
     // Bundle subscription sync

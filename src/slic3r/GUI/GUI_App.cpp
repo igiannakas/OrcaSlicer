@@ -6099,6 +6099,8 @@ void GUI_App::handle_http_error(unsigned int status, std::string body, const std
 }
 
 static std::mutex conflict_ids_mutex;
+// Set by push_all_user_presets(): the next pass of the sync loop that uploads presets reports what it could not upload.
+static std::atomic<bool> push_all_presets_requested{false};
 
 void GUI_App::on_http_error(wxCommandEvent &evt)
 {
@@ -8992,6 +8994,8 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                     //sync preset
                     if (m_agent && push_due) {
                         int total_count = 0;
+                        // Taken before the upload: a request made during a pass is reported by the next one, which serves it.
+                        const bool push_all = push_all_presets_requested.exchange(false, std::memory_order_acq_rel);
                         sync_count = preset_bundle->prints.get_user_presets(preset_bundle, presets_to_sync);
 
                         auto sync_with_lock = [this](Preset& preset) {
@@ -9042,6 +9046,12 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         }
 
                         process_delete_presets();
+
+                        if (push_all)
+                            CallAfter([this, t] {
+                                if (!t.expired() && !is_closing())
+                                    report_presets_not_uploaded();
+                            });
                     }
 
                     // sync subscribed bundles, if orca
@@ -9271,6 +9281,79 @@ void GUI_App::force_push_conflicting_preset(const std::string& setting_id)
 
     // Nudge the sync loop to push on its next tick instead of waiting for the 60s cadence.
     m_sync_user_presets_now.store(true, std::memory_order_release);
+}
+
+// A preset whose parent is unknown is never uploaded (see PresetCollection::get_user_presets and sync_preset).
+static bool can_upload_preset(const Preset& preset)
+{
+    return preset.base_id.empty() ? preset.inherits().empty() : preset.base_id != preset.setting_id;
+}
+
+void GUI_App::push_all_user_presets()
+{
+    if (!preset_bundle || !m_agent || !m_agent->is_user_login() || app_config->get_stealth_mode())
+        return;
+    // Until the first pull is applied, a newer copy in the cloud is not here yet and would be overwritten unseen.
+    if (!m_user_sync_token || m_user_preset_pull_pending) {
+        MessageDialog(mainframe, _L("The presets from OrcaCloud are not loaded yet. Try again in a minute, or use \"Sync Presets\" first."),
+                      _L("Upload All Presets"), wxOK | wxICON_INFORMATION).ShowModal();
+        return;
+    }
+
+    PresetCollection* collections[] = {&preset_bundle->prints, &preset_bundle->filaments, &preset_bundle->printers};
+    int count = 0;
+    for (PresetCollection* collection : collections) {
+        collection->lock();
+        count += int(std::count_if(collection->begin(), collection->end(),
+                                   [](const Preset& preset) { return preset.is_user() && can_upload_preset(preset); }));
+        collection->unlock();
+    }
+    const wxString question = format_wxstr(_L_PLURAL("This uploads %1% preset of this computer and overwrites its copy in OrcaCloud.\nDo you want to continue?",
+                                                     "This uploads all %1% presets of this computer and overwrites their copies in OrcaCloud.\nDo you want to continue?", count), count);
+    if (MessageDialog(mainframe, question, _L("Upload All Presets"), wxCENTER | wxYES_NO | wxNO_DEFAULT | wxICON_WARNING).ShowModal() != wxID_YES)
+        return;
+
+    const std::string        user_id = m_agent->get_user_id();
+    std::vector<std::string> setting_ids;
+    for (PresetCollection* collection : collections) {
+        collection->lock();
+        for (Preset& preset : *collection) {
+            if (!preset.is_user() || !can_upload_preset(preset))
+                continue;
+            if (preset.setting_id.empty())
+                preset.setting_id = OrcaCloudServiceAgent::generate_uuid_for_setting_id(preset.name, user_id);
+            preset.user_id   = user_id;
+            preset.sync_info = "update";
+            // Not set_sync_info_and_save(): for "update" it writes the full config, and the preset would stop following its parent.
+            preset.save_info();
+            setting_ids.push_back(preset.setting_id);
+        }
+        collection->unlock();
+    }
+    {
+        std::scoped_lock lock(conflict_ids_mutex);
+        m_pending_conflict_setting_ids.insert(m_pending_conflict_setting_ids.end(), setting_ids.begin(), setting_ids.end());
+    }
+    push_all_presets_requested.store(true, std::memory_order_release);
+    m_sync_user_presets_now.store(true, std::memory_order_release);
+    plater()->get_notification_manager()->push_notification(_u8L("Uploading all presets to OrcaCloud\u2026"));
+}
+
+void GUI_App::report_presets_not_uploaded()
+{
+    wxString names;
+    for (PresetCollection* collection : {static_cast<PresetCollection*>(&preset_bundle->prints), &preset_bundle->filaments,
+                                         static_cast<PresetCollection*>(&preset_bundle->printers)}) {
+        collection->lock();
+        for (const Preset& preset : *collection)
+            if (preset.is_user() && (!preset.sync_info.empty() || !can_upload_preset(preset)))
+                names += "\n" + from_u8(preset.name);
+        collection->unlock();
+    }
+    if (names.empty())
+        plater()->get_notification_manager()->push_notification(_u8L("All presets are uploaded to OrcaCloud."));
+    else
+        MessageDialog(mainframe, _L("These presets were not uploaded to OrcaCloud:") + names, _L("Upload All Presets"), wxOK | wxICON_WARNING).ShowModal();
 }
 
 void GUI_App::on_stealth_mode_enter()
